@@ -1,0 +1,38 @@
+from datetime import datetime, time
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, ForeignKey, Numeric, String, Time, UniqueConstraint, func
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # Telegram user id
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    username: Mapped[str | None] = mapped_column(String(64))
+    # Время ежедневной рассылки по Киеву; None = рассылка выключена
+    daily_time: Mapped[time | None] = mapped_column(Time)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    alerts: Mapped[list["Alert"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class Alert(Base):
+    """Уведомление: сообщить, когда курс продажи сдвинулся на threshold_pct % от baseline."""
+
+    __tablename__ = "alerts"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "ccy"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))  # cash | cashless
+    ccy: Mapped[str] = mapped_column(String(8))
+    threshold_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2))
+    baseline: Mapped[Decimal] = mapped_column(Numeric(14, 5))
+
+    user: Mapped[User] = relationship(back_populates="alerts")

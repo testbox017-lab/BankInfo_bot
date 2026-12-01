@@ -1,0 +1,107 @@
+from datetime import datetime, time
+from decimal import Decimal
+
+import os
+
+import pytest
+
+from bot import notifications
+from bot.db import repo
+from bot.db.engine import create_tables, make_engine, make_sessionmaker
+from bot.db.models import Base
+from bot.keyboards import (
+    alert_ccy_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, settings_menu,
+)
+from bot.services.models import CurrencyRate, MetalPrice
+from bot.services.privat import RateKind
+
+
+class FakeProvider:
+    def __init__(self):
+        self.sale = {RateKind.CASH: {"USD": Decimal("42.00"), "EUR": Decimal("49.00")},
+                     RateKind.CASHLESS: {"USD": Decimal("41.80")}}
+
+    async def rates(self, kind):
+        return [CurrencyRate(c, "UAH", v - 1, v) for c, v in self.sale[kind].items()]
+
+    async def metals(self):
+        return [MetalPrice("XAU", "Золото", Decimal("170000"), datetime(2026, 12, 1).date())]
+
+
+@pytest.fixture
+async def sm():
+    engine = make_engine(os.getenv("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:"))
+    async with engine.begin() as c:
+        await c.run_sync(Base.metadata.drop_all)
+    await create_tables(engine)
+    yield make_sessionmaker(engine)
+    await engine.dispose()
+
+
+class Outbox:
+    def __init__(self):
+        self.messages = []
+
+    async def __call__(self, chat_id, text):
+        self.messages.append((chat_id, text))
+
+
+async def test_daily_sent_only_at_chosen_time(sm):
+    async with sm() as s:
+        await repo.upsert_user(s, 1, 100, "a")
+        await repo.upsert_user(s, 2, 200, "b")
+        await repo.set_daily_time(s, 1, time(9, 0))
+    out = Outbox()
+    p = FakeProvider()
+    assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 8, 59)) == 0
+    assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 9, 0)) == 1
+    chat, text = out.messages[0]
+    assert chat == 100
+    assert "наличный" in text and "безналичный" in text and "Золото" in text
+
+
+async def test_alert_fires_once_and_resets_baseline(sm):
+    async with sm() as s:
+        await repo.upsert_user(s, 1, 100, "a")
+        await repo.upsert_alert(s, 1, "cash", "USD", Decimal("1"), Decimal("42.00"))
+    p, out = FakeProvider(), Outbox()
+
+    p.sale[RateKind.CASH]["USD"] = Decimal("42.30")  # +0.71% — меньше порога
+    assert await notifications.check_alerts(sm, p, out) == 0
+
+    p.sale[RateKind.CASH]["USD"] = Decimal("42.50")  # +1.19%
+    assert await notifications.check_alerts(sm, p, out) == 1
+    assert "USD" in out.messages[0][1] and "42.50" in out.messages[0][1]
+
+    # базовое значение сдвинулось, повторно не шлём
+    assert await notifications.check_alerts(sm, p, out) == 0
+    async with sm() as s:
+        (alert,) = await repo.list_alerts(s, 1)
+        assert alert.baseline == Decimal("42.50")
+
+    p.sale[RateKind.CASH]["USD"] = Decimal("42.00")  # -1.18% — падение тоже считается
+    assert await notifications.check_alerts(sm, p, out) == 1
+    assert "📉" in out.messages[1][1]
+
+
+async def test_alert_upsert_and_delete(sm):
+    async with sm() as s:
+        await repo.upsert_user(s, 1, 100, "a")
+        await repo.upsert_alert(s, 1, "cash", "USD", Decimal("1"), Decimal("42"))
+        a = await repo.upsert_alert(s, 1, "cash", "USD", Decimal("2"), Decimal("43"))
+        alerts = await repo.list_alerts(s, 1)
+        assert len(alerts) == 1 and alerts[0].threshold_pct == Decimal("2")
+        await repo.delete_alert(s, 2, a.id)  # чужое не удаляется
+        assert len(await repo.list_alerts(s, 1)) == 1
+        await repo.delete_alert(s, 1, a.id)
+        assert await repo.list_alerts(s, 1) == []
+
+
+def test_callback_data_fits_telegram_limit():
+    kbs = [main_menu(), settings_menu(), daily_menu(), alerts_menu([(10**9, "x")]),
+           alert_ccy_menu(RateKind.CASHLESS, ["USD", "EUR", "PLN", "GBP"]),
+           alert_threshold_menu(RateKind.CASHLESS, "USD")]
+    for kb in kbs:
+        for row in kb.inline_keyboard:
+            for btn in row:
+                assert len(btn.callback_data.encode()) <= 64, btn.callback_data
