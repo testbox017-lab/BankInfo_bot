@@ -1,5 +1,8 @@
+import asyncio
+import logging
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Awaitable, Callable, TypeVar
 
 import aiohttp
 
@@ -7,6 +10,32 @@ from . import mono, nbu, privat
 from .cache import TTLCache
 from .models import CurrencyRate, MetalPrice
 from .sources import Source
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
+
+TIMEOUT = aiohttp.ClientTimeout(total=8)
+USER_AGENT = "BankInfoBot/1.0 (+https://github.com/testbox017-lab/BankInfo_bot)"
+RETRY_DELAY = 1.0
+
+
+def _retryable(e: BaseException) -> bool:
+    """Повторяем обрыв связи, таймаут и 5xx; 4xx (в том числе 429) повторять бесполезно."""
+    if isinstance(e, aiohttp.ClientResponseError):
+        return e.status >= 500
+    return isinstance(e, (aiohttp.ClientError, asyncio.TimeoutError))
+
+
+async def with_retry(fetch: Callable[[], Awaitable[T]], delay: float | None = None) -> T:
+    """Один повтор при временной ошибке сети."""
+    try:
+        return await fetch()
+    except Exception as e:
+        if not _retryable(e):
+            raise
+        log.info("Временная ошибка (%s), повторяю запрос", type(e).__name__)
+        await asyncio.sleep(RETRY_DELAY if delay is None else delay)
+        return await fetch()
 
 
 class DataProvider:
@@ -19,7 +48,7 @@ class DataProvider:
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+            self._session = aiohttp.ClientSession(timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
         return self._session
 
     @staticmethod
@@ -37,7 +66,7 @@ class DataProvider:
 
     async def _nbu_payload(self) -> list[dict]:
         session = await self._get_session()
-        return await self._cache.get_or_fetch(self._key(Source.NBU), lambda: nbu.fetch_all(session))
+        return await self._cache.get_or_fetch(self._key(Source.NBU), lambda: with_retry(lambda: nbu.fetch_all(session)))
 
     async def rates(self, source: Source) -> list[CurrencyRate]:
         session = await self._get_session()
@@ -45,18 +74,18 @@ class DataProvider:
             return nbu.parse_rates(await self._nbu_payload())
         if source is Source.MONO:
             return await self._cache.get_or_fetch(
-                self._key(source), lambda: mono.fetch_rates(session), ttl=max(self._ttl, mono.MIN_TTL)
+                self._key(source), lambda: with_retry(lambda: mono.fetch_rates(session)), ttl=max(self._ttl, mono.MIN_TTL)
             )
         cash = source is Source.PRIVAT_CASH
         return await self._cache.get_or_fetch(
-            self._key(source), lambda: privat.fetch_rates(session, cash)
+            self._key(source), lambda: with_retry(lambda: privat.fetch_rates(session, cash))
         )
 
     async def nbu_history(self, ccy: str, days: int, today: date) -> list[tuple[date, Decimal]]:
         session = await self._get_session()
         start = today - timedelta(days=days)
         return await self._cache.get_or_fetch(
-            f"nbu:hist:{ccy}:{days}", lambda: nbu.fetch_history(session, ccy, start, today), ttl=3600
+            f"nbu:hist:{ccy}:{days}", lambda: with_retry(lambda: nbu.fetch_history(session, ccy, start, today)), ttl=3600
         )
 
     async def metals(self) -> list[MetalPrice]:

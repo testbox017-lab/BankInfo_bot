@@ -48,15 +48,22 @@ def alert_text(alert: Alert, current: Decimal) -> str:
 DIGEST_CCYS = ["USD", "EUR", "PLN", "GBP"]
 
 
+def _fetched_at(provider, source: Source) -> datetime | None:
+    freshness = getattr(provider, "freshness", None)
+    return freshness(source) if freshness else None
+
+
 async def build_digest(provider: DataProvider, now: datetime) -> str:
     parts = []
     for source in Source:
         try:
-            parts.append(format_rates(await provider.rates(source), source, now, only=DIGEST_CCYS))
+            rates = await provider.rates(source)
+            parts.append(format_rates(rates, source, now, only=DIGEST_CCYS, fetched_at=_fetched_at(provider, source)))
         except Exception:
             log.exception("Дайджест: не удалось получить курсы %s", source.value)
     try:
-        parts.append(format_metals(await provider.metals()))
+        metals = await provider.metals()
+        parts.append(format_metals(metals, now, _fetched_at(provider, Source.NBU)))
     except Exception:
         log.exception("Дайджест: не удалось получить металлы")
     if not parts:

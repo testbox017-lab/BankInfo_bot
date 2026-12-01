@@ -1,9 +1,12 @@
 """Курсы валют ПриватБанка: https://api.privatbank.ua/#p24/exchange"""
-from decimal import Decimal
+import logging
+from decimal import Decimal, InvalidOperation
 
 import aiohttp
 
 from .models import CurrencyRate
+
+log = logging.getLogger(__name__)
 
 URL = "https://api.privatbank.ua/p24api/pubinfo"
 CASH_COURSE_ID = 5       # наличный курс в отделениях
@@ -11,15 +14,19 @@ CASHLESS_COURSE_ID = 11  # безналичный курс
 
 
 def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
-    return [
-        CurrencyRate(
-            ccy=item["ccy"],
-            base_ccy=item["base_ccy"],
-            buy=Decimal(str(item["buy"])),
-            sale=Decimal(str(item["sale"])),
-        )
-        for item in payload
-    ]
+    """Битую строку пропускаем с предупреждением, остальные курсы показываем."""
+    rates = []
+    for item in payload:
+        try:
+            rates.append(CurrencyRate(
+                ccy=item["ccy"],
+                base_ccy=item["base_ccy"],
+                buy=Decimal(str(item["buy"])),
+                sale=Decimal(str(item["sale"])),
+            ))
+        except (KeyError, TypeError, InvalidOperation):
+            log.warning("ПриватБанк: пропускаю непонятную строку %r", item)
+    return rates
 
 
 async def fetch_rates(session: aiohttp.ClientSession, cash: bool) -> list[CurrencyRate]:

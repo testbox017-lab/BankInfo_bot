@@ -11,7 +11,11 @@ class TTLCache:
 
     Если обновить значение не удалось, а старое есть, отдаём старое: API банков
     иногда отвечают ошибкой, и лучше показать курс пятиминутной давности, чем ничего.
+    После ошибки retry_after секунд не ходим в API снова: иначе во время сбоя каждый
+    клик ждал бы таймаут, а Монобанк ещё и отвечал бы 429.
     """
+
+    RETRY_AFTER = 60
 
     def __init__(self, ttl: float, clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time):
         self._ttl = ttl
@@ -19,6 +23,7 @@ class TTLCache:
         self._wall = wall
         self._data: dict[str, tuple[float, Any]] = {}
         self._fetched_wall: dict[str, float] = {}
+        self._failed: dict[str, tuple[float, BaseException]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
     def fetched_at(self, key: str) -> float | None:
@@ -32,13 +37,20 @@ class TTLCache:
             hit = self._data.get(key)
             if hit and self._clock() - hit[0] < ttl:
                 return hit[1]
+            failed = self._failed.get(key)
+            if failed and self._clock() - failed[0] < self.RETRY_AFTER:
+                if hit is None:
+                    raise failed[1]
+                return hit[1]
             try:
                 value = await fetch()
-            except Exception:
+            except Exception as e:
+                self._failed[key] = (self._clock(), e)
                 if hit is None:
                     raise
                 log.warning("Не удалось обновить %s, отдаю прошлое значение", key, exc_info=True)
                 return hit[1]
+            self._failed.pop(key, None)
             self._data[key] = (self._clock(), value)
             self._fetched_wall[key] = self._wall()
             return value
