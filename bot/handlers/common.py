@@ -12,7 +12,6 @@ from ..keyboards import Nav, main_menu, metals_menu, rates_menu
 from ..services.privat import RateKind
 from ..services.provider import DataProvider
 
-router = Router()
 log = logging.getLogger(__name__)
 KYIV = ZoneInfo("Europe/Kyiv")
 
@@ -38,42 +37,35 @@ async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
     return text, metals_menu()
 
 
-@router.message(CommandStart())
-@router.message(Command("menu"))
 async def cmd_start(message: Message) -> None:
     await message.answer("Привет! Я показываю курсы ПриватБанка и цены на металлы НБУ.\n\n" + MENU_TEXT,
                          reply_markup=main_menu())
 
 
-@router.message(Command("rates"))
 async def cmd_rates(message: Message, provider: DataProvider) -> None:
     text, kb = await rates_screen(provider, RateKind.CASH)
     await message.answer(text, reply_markup=kb)
 
 
-@router.message(Command("metals"))
 async def cmd_metals(message: Message, provider: DataProvider) -> None:
     text, kb = await metals_screen(provider)
     await message.answer(text, reply_markup=kb)
 
 
-@router.callback_query(Nav.filter(F.screen == "menu"))
 async def cb_menu(call: CallbackQuery) -> None:
-    await _edit(call, MENU_TEXT, main_menu())
+    await edit(call, MENU_TEXT, main_menu())
 
 
-@router.callback_query(Nav.filter(F.screen == "rates"))
 async def cb_rates(call: CallbackQuery, callback_data: Nav, provider: DataProvider) -> None:
     kind = RateKind(callback_data.kind or RateKind.CASH.value)
-    await _edit(call, *await rates_screen(provider, kind))
+    await edit(call, *await rates_screen(provider, kind))
 
 
-@router.callback_query(Nav.filter(F.screen == "metals"))
 async def cb_metals(call: CallbackQuery, provider: DataProvider) -> None:
-    await _edit(call, *await metals_screen(provider))
+    await edit(call, *await metals_screen(provider))
 
 
-async def _edit(call: CallbackQuery, text: str, kb: InlineKeyboardMarkup) -> None:
+async def edit(call: CallbackQuery, text: str, kb: InlineKeyboardMarkup) -> None:
     try:
         await call.message.edit_text(text, reply_markup=kb)
     except TelegramBadRequest as e:
@@ -83,3 +75,15 @@ async def _edit(call: CallbackQuery, text: str, kb: InlineKeyboardMarkup) -> Non
         await call.answer("Данные не изменились")
         return
     await call.answer()
+
+
+def get_router() -> Router:
+    router = Router()
+    router.message.register(cmd_start, CommandStart())
+    router.message.register(cmd_start, Command("menu"))
+    router.message.register(cmd_rates, Command("rates"))
+    router.message.register(cmd_metals, Command("metals"))
+    router.callback_query.register(cb_menu, Nav.filter(F.screen == "menu"))
+    router.callback_query.register(cb_rates, Nav.filter(F.screen == "rates"))
+    router.callback_query.register(cb_metals, Nav.filter(F.screen == "metals"))
+    return router

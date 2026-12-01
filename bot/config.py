@@ -7,6 +7,8 @@ class Config:
     bot_token: str
     allowed_users: frozenset[int]
     cache_ttl: int
+    database_url: str
+    alert_check_minutes: int
 
 
 def load_config() -> Config:
@@ -19,4 +21,6 @@ def load_config() -> Config:
         bot_token=token,
         allowed_users=users,
         cache_ttl=int(os.getenv("CACHE_TTL", "300")),
+        database_url=os.getenv("DATABASE_URL", "postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo"),
+        alert_check_minutes=int(os.getenv("ALERT_CHECK_MINUTES", "10")),
     )
