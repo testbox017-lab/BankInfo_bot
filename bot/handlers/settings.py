@@ -7,7 +7,7 @@ from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import repo
-from ..formatting import KIND_TITLES, money
+from ..formatting import rate_str
 from ..keyboards import (
     Settings,
     alert_ccy_menu,
@@ -17,7 +17,7 @@ from ..keyboards import (
     daily_menu,
     settings_menu,
 )
-from ..services.privat import RateKind
+from ..services.sources import Source
 from ..services.provider import DataProvider
 from .common import ERROR_TEXT, edit
 
@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 
 def _alert_label(kind: str, ccy: str, pct: Decimal) -> str:
-    return f"{ccy}, {KIND_TITLES[RateKind(kind)]}, ±{pct.normalize():f}%"
+    return f"{ccy}, {Source(kind).title}, ±{pct.normalize():f}%"
 
 
 async def _settings_text(session: AsyncSession, user_id: int) -> str:
@@ -43,9 +43,9 @@ async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str
     alerts = await repo.list_alerts(session, call.from_user.id)
     if alerts:
         lines = [_alert_label(a.kind, a.ccy, a.threshold_pct) for a in alerts]
-        body = "Пришлю сообщение, когда курс продажи изменится на заданный процент. Нажмите на уведомление, чтобы удалить его.\n\n" + "\n".join(f"• {l}" for l in lines)
+        body = "Пришлю сообщение, когда курс продажи (у НБУ официальный курс) изменится на заданный процент. Нажмите на уведомление, чтобы удалить его.\n\n" + "\n".join(f"• {l}" for l in lines)
     else:
-        body = "Уведомлений пока нет. Добавьте первое: выберите тип курса, валюту и порог в процентах."
+        body = "Уведомлений пока нет. Добавьте первое: выберите банк, валюту и порог в процентах."
     kb = alerts_menu([(a.id, _alert_label(a.kind, a.ccy, a.threshold_pct)) for a in alerts])
     await edit(call, prefix + "<b>Уведомления о курсе</b>\n\n" + body, kb)
 
@@ -74,31 +74,31 @@ async def cb_alert_del(call: CallbackQuery, callback_data: Settings, session: As
 
 
 async def cb_alert_new(call: CallbackQuery) -> None:
-    await edit(call, "Какой курс отслеживать?", alert_kind_menu())
+    await edit(call, "Курс какого банка отслеживать?", alert_kind_menu())
 
 
 async def cb_alert_kind(call: CallbackQuery, callback_data: Settings, provider: DataProvider) -> None:
-    kind = RateKind(callback_data.value)
+    kind = Source(callback_data.value)
     try:
         currencies = [r.ccy for r in await provider.rates(kind)]
     except Exception:
         log.exception("Не удалось получить список валют")
         await call.answer(ERROR_TEXT, show_alert=True)
         return
-    await edit(call, f"Какую валюту отслеживать ({KIND_TITLES[kind]} курс)?", alert_ccy_menu(kind, currencies))
+    await edit(call, f"Какую валюту отслеживать ({kind.title})?", alert_ccy_menu(kind, currencies))
 
 
 async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings) -> None:
     kind, ccy = callback_data.value.split("|")
     await edit(call, f"При каком изменении курса {ccy} присылать уведомление?",
-               alert_threshold_menu(RateKind(kind), ccy))
+               alert_threshold_menu(Source(kind), ccy))
 
 
 async def cb_alert_thr(
     call: CallbackQuery, callback_data: Settings, session: AsyncSession, provider: DataProvider
 ) -> None:
     kind_raw, ccy, pct_raw = callback_data.value.split("|")
-    kind = RateKind(kind_raw)
+    kind = Source(kind_raw)
     try:
         rates = {r.ccy: r for r in await provider.rates(kind)}
     except Exception:
@@ -112,7 +112,7 @@ async def cb_alert_thr(
     await repo.upsert_alert(session, call.from_user.id, kind.value, ccy, Decimal(pct_raw), baseline)
     await _alerts_screen(
         call, session,
-        f"✅ Готово: сообщу, когда продажа {ccy} отойдёт от {money(baseline)} на {pct_raw}%.\n\n",
+        f"✅ Готово: сообщу, когда курс {ccy} ({kind.title}) отойдёт от {rate_str(baseline)} на {pct_raw}%.\n\n",
     )
 
 

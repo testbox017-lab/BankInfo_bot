@@ -6,14 +6,14 @@ from decimal import Decimal
 import pytest
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import EditMessageText, SendMessage
+from aiogram.methods import AnswerCallbackQuery, EditMessageMedia, EditMessageText, SendMessage, SendPhoto
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
 from bot.db import repo
 from bot.db.engine import create_tables, make_engine, make_sessionmaker
 from bot.db.models import Base
 from bot.app import build_dispatcher
-from bot.keyboards import Settings
+from bot.keyboards import Nav, Settings
 from tests.test_notifications import FakeProvider
 
 DB_URL = os.getenv("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
@@ -26,8 +26,8 @@ class RecordingSession(BaseSession):
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
-        if isinstance(method, (SendMessage, EditMessageText)):
-            return Message(message_id=1, date=datetime.now(), chat=Chat(id=100, type="private"), text=method.text)
+        if isinstance(method, (SendMessage, EditMessageText, SendPhoto, EditMessageMedia)):
+            return Message(message_id=1, date=datetime.now(), chat=Chat(id=100, type="private"), text=getattr(method, "text", None))
         return True
 
     async def stream_content(self, *a, **kw):
@@ -84,6 +84,18 @@ async def test_rates_command(env):
     assert "USD" in session.calls[0].text
 
 
+async def test_switch_bank_buttons(env):
+    dp, bot, session, _ = env
+    await dp.feed_update(bot, cb(Nav(screen="rates", kind="mono").pack()))
+    edit = session.calls[-2]
+    assert "Монобанк" in edit.text and "PLN" in edit.text
+    buttons = [b.text for row in edit.reply_markup.inline_keyboard for b in row]
+    assert "✅ Монобанк" in buttons and "Наличный" not in buttons
+    await dp.feed_update(bot, cb(Nav(screen="rates", kind="cash").pack()))
+    buttons = [b.text for row in session.calls[-2].reply_markup.inline_keyboard for b in row]
+    assert "✅ ПриватБанк" in buttons and "✅ Наличный" in buttons
+
+
 async def test_settings_flow_creates_alert_and_daily(env):
     dp, bot, session, sm = env
     await dp.feed_update(bot, cb(Settings(action="daily_set", value="0900").pack()))
@@ -96,3 +108,54 @@ async def test_settings_flow_creates_alert_and_daily(env):
         assert user.daily_time.hour == 9
         (alert,) = await repo.list_alerts(s, 1)
         assert (alert.ccy, alert.threshold_pct, alert.baseline) == ("USD", Decimal("1"), Decimal("42"))
+
+
+async def test_converter_buttons_and_typed_amount(env):
+    from bot.keyboards import Conv
+    dp, bot, session, _ = env
+    # 1000 грн -> USD по курсу продажи Привата (нал) 42.00
+    await dp.feed_update(bot, cb(Conv(src="cash", ccy="USD", dir="buy", amount="1000").pack()))
+    assert "1 000.00 UAH = 23.81 USD" in session.calls[-2].text
+    assert "продажи 42.00" in session.calls[-2].text
+    # меняем направление и пишем сумму сообщением: 100 USD -> UAH по покупке 41.00
+    await dp.feed_update(bot, cb(Conv(src="cash", ccy="USD", dir="sell").pack()))
+    await dp.feed_update(bot, msg("1 00,5"))
+    assert "100.50 USD = 4 120.50 UAH" in session.calls[-1].text
+    await dp.feed_update(bot, msg("сто"))
+    assert "Не понял сумму" in session.calls[-1].text
+    # у НБУ один курс; валюта, которой нет у источника, заменяется на USD
+    await dp.feed_update(bot, cb(Conv(src="nbu", ccy="EUR", dir="buy", amount="417").pack()))
+    assert "417.00 UAH = 10.00 USD" in session.calls[-2].text and "по курсу 41.70" in session.calls[-2].text
+    # команды в режиме конвертера по-прежнему работают
+    await dp.feed_update(bot, msg("/rates"))
+    assert "ПриватБанк" in session.calls[-1].text
+
+
+async def test_chart_nbu_sends_photo_and_bank_explains_missing_history(env):
+    from bot.keyboards import Chart
+    dp, bot, session, sm = env
+    await dp.feed_update(bot, cb(Chart(src="nbu", ccy="USD", days=30, act="new").pack()))
+    photo = session.calls[-2]
+    assert isinstance(photo, SendPhoto) and photo.photo.data[:4] == b"\x89PNG"
+    assert "USD/UAH" in photo.caption and "месяц" in photo.caption
+    await dp.feed_update(bot, cb(Chart(src="nbu", ccy="USD", days=7).pack()))
+    assert isinstance(session.calls[-2], EditMessageMedia)
+
+    # по Монобанку истории ещё нет
+    await dp.feed_update(bot, cb(Chart(src="mono", ccy="USD", days=30, act="new").pack()))
+    answer = session.calls[-1]
+    assert isinstance(answer, AnswerCallbackQuery) and "копится" in answer.text
+
+    # после двух записей с разным курсом график по банку строится
+    from bot.history import HistoryRecorder
+    from datetime import timedelta, timezone
+    from tests.test_notifications import FakeProvider
+    rec, p = HistoryRecorder(), FakeProvider()
+    t0 = datetime.now(timezone.utc) - timedelta(days=2)
+    assert await rec.record(sm, p, t0) == 5
+    assert await rec.record(sm, p, t0 + timedelta(hours=1)) == 0  # курс не менялся, не пишем
+    from bot.services.sources import Source
+    p.sale[Source.MONO]["USD"] = Decimal("42.10")
+    assert await rec.record(sm, p, t0 + timedelta(days=1)) == 1
+    await dp.feed_update(bot, cb(Chart(src="mono", ccy="USD", days=7, act="new").pack()))
+    assert isinstance(session.calls[-2], SendPhoto)

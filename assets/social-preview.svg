@@ -48,9 +48,10 @@
   <polygon points="458,149 450,185 423,157" fill="#6ee7b7"/></g></g>
   <circle cx="300" cy="320" r="200" fill="none" stroke="#fde68a" stroke-opacity="0.35" stroke-width="4"/>
   <g font-family="DejaVu Sans, Arial, sans-serif">
-    <text x="578" y="270" font-size="80" font-weight="700" fill="#ffffff">BankInfo bot</text>
-    <text x="582" y="340" font-size="30" fill="#c7d2fe">Telegram-бот: курсы валют ПриватБанка</text>
-    <text x="582" y="388" font-size="30" fill="#c7d2fe">и цены на металлы НБУ</text>
-    <text x="582" y="460" font-size="26" fill="#6ee7b7">Python · aiogram 3 · PostgreSQL · Docker</text>
+    <text x="578" y="230" font-size="80" font-weight="700" fill="#ffffff">BankInfo bot</text>
+    <text x="582" y="300" font-size="30" fill="#c7d2fe">Курсы ПриватБанка, Монобанка и НБУ,</text>
+    <text x="582" y="345" font-size="30" fill="#c7d2fe">цены на банковские металлы</text>
+    <rect x="582" y="420" width="98" height="40" rx="20" fill="#ffffff" fill-opacity="0.08" stroke="#fde68a" stroke-opacity="0.5" stroke-width="2"/><text x="631.0" y="447" text-anchor="middle" font-size="22" fill="#fde68a">Курсы</text><rect x="692" y="420" width="124" height="40" rx="20" fill="#ffffff" fill-opacity="0.08" stroke="#fde68a" stroke-opacity="0.5" stroke-width="2"/><text x="754.0" y="447" text-anchor="middle" font-size="22" fill="#fde68a">Металлы</text><rect x="828" y="420" width="124" height="40" rx="20" fill="#ffffff" fill-opacity="0.08" stroke="#fde68a" stroke-opacity="0.5" stroke-width="2"/><text x="890.0" y="447" text-anchor="middle" font-size="22" fill="#fde68a">Графики</text><rect x="964" y="420" width="150" height="40" rx="20" fill="#ffffff" fill-opacity="0.08" stroke="#fde68a" stroke-opacity="0.5" stroke-width="2"/><text x="1039.0" y="447" text-anchor="middle" font-size="22" fill="#fde68a">Конвертер</text>
+    <text x="582" y="520" font-size="24" fill="#6ee7b7">Python · aiogram 3 · PostgreSQL · Docker</text>
   </g>
 </svg>

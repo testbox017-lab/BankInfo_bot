@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..formatting import format_metals, format_rates
 from ..keyboards import Nav, main_menu, metals_menu, rates_menu
-from ..services.privat import RateKind
+from ..services.sources import Source
 from ..services.provider import DataProvider
 
 log = logging.getLogger(__name__)
@@ -19,13 +19,13 @@ MENU_TEXT = "Выберите, что показать:"
 ERROR_TEXT = "Не удалось получить данные, попробуйте чуть позже."
 
 
-async def rates_screen(provider: DataProvider, kind: RateKind) -> tuple[str, InlineKeyboardMarkup]:
+async def rates_screen(provider: DataProvider, source: Source) -> tuple[str, InlineKeyboardMarkup]:
     try:
-        text = format_rates(await provider.rates(kind), kind, datetime.now(KYIV))
+        text = format_rates(await provider.rates(source), source, datetime.now(KYIV))
     except Exception:
-        log.exception("Ошибка получения курсов Привата")
+        log.exception("Ошибка получения курсов: %s", source.value)
         text = ERROR_TEXT
-    return text, rates_menu(kind)
+    return text, rates_menu(source)
 
 
 async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMarkup]:
@@ -38,12 +38,12 @@ async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
 
 
 async def cmd_start(message: Message) -> None:
-    await message.answer("Привет! Я показываю курсы ПриватБанка и цены на металлы НБУ.\n\n" + MENU_TEXT,
+    await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка и НБУ и цены на металлы НБУ.\n\n" + MENU_TEXT,
                          reply_markup=main_menu())
 
 
 async def cmd_rates(message: Message, provider: DataProvider) -> None:
-    text, kb = await rates_screen(provider, RateKind.CASH)
+    text, kb = await rates_screen(provider, Source.PRIVAT_CASH)
     await message.answer(text, reply_markup=kb)
 
 
@@ -57,8 +57,8 @@ async def cb_menu(call: CallbackQuery) -> None:
 
 
 async def cb_rates(call: CallbackQuery, callback_data: Nav, provider: DataProvider) -> None:
-    kind = RateKind(callback_data.kind or RateKind.CASH.value)
-    await edit(call, *await rates_screen(provider, kind))
+    source = Source(callback_data.kind or Source.PRIVAT_CASH.value)
+    await edit(call, *await rates_screen(provider, source))
 
 
 async def cb_metals(call: CallbackQuery, provider: DataProvider) -> None:

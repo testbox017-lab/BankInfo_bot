@@ -1,10 +1,11 @@
-"""Банковские металлы по курсу НБУ: https://bank.gov.ua/ua/open-data/api-dev"""
-from datetime import datetime
+"""Официальные курсы НБУ (валюты и банковские металлы): https://bank.gov.ua/ua/open-data/api-dev"""
+from datetime import date, datetime
 from decimal import Decimal
 
 import aiohttp
 
-from .models import MetalPrice
+from .models import CurrencyRate, MetalPrice
+from .sources import POPULAR
 
 URL = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange"
 
@@ -31,7 +32,46 @@ def parse_metals(payload: list[dict]) -> list[MetalPrice]:
     ]
 
 
-async def fetch_metals(session: aiohttp.ClientSession) -> list[MetalPrice]:
+def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
+    """У НБУ один курс, поэтому buy == sale."""
+    by_code = {item["cc"]: item for item in payload if item.get("cc") in POPULAR}
+    rates = []
+    for code in POPULAR:
+        if code in by_code:
+            rate = Decimal(str(by_code[code]["rate"]))
+            rates.append(CurrencyRate(ccy=code, base_ccy="UAH", buy=rate, sale=rate))
+    return rates
+
+
+async def fetch_all(session: aiohttp.ClientSession) -> list[dict]:
     async with session.get(URL, params={"json": ""}) as resp:
         resp.raise_for_status()
-        return parse_metals(await resp.json(content_type=None))
+        return await resp.json(content_type=None)
+
+
+async def fetch_metals(session: aiohttp.ClientSession) -> list[MetalPrice]:
+    return parse_metals(await fetch_all(session))
+
+
+HISTORY_URL = "https://bank.gov.ua/NBU_Exchange/exchange_site"
+
+
+def parse_history(payload: list[dict]) -> list[tuple[date, Decimal]]:
+    """Архив курса одной валюты: [(дата, гривен за 1 единицу)], по возрастанию даты."""
+    points = []
+    for item in payload:
+        rate = item.get("rate_per_unit")
+        if rate is None:
+            rate = Decimal(str(item["rate"])) / Decimal(str(item.get("units") or 1))
+        points.append((datetime.strptime(item["exchangedate"], "%d.%m.%Y").date(), Decimal(str(rate))))
+    return sorted(points)
+
+
+async def fetch_history(session: aiohttp.ClientSession, ccy: str, start: date, end: date) -> list[tuple[date, Decimal]]:
+    params = {
+        "start": f"{start:%Y%m%d}", "end": f"{end:%Y%m%d}", "valcode": ccy.lower(),
+        "sort": "exchangedate", "order": "asc", "json": "",
+    }
+    async with session.get(HISTORY_URL, params=params) as resp:
+        resp.raise_for_status()
+        return parse_history(await resp.json(content_type=None))

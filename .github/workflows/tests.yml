@@ -33,3 +33,30 @@ jobs:
           TEST_DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
       - name: Сборка Docker-образа
         run: docker build -t bankinfo-bot .
+
+  deploy:
+    # Выкладка на сервер только после зелёных тестов и только из main
+    needs: pytest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - name: Деплой на сервер по SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.DEPLOY_HOST_KEY }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_HOST_KEY" ]; then
+            echo "::warning::Секреты DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_HOST_KEY не заданы, деплой пропущен (см. README)."
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          echo "$DEPLOY_HOST $DEPLOY_HOST_KEY" > ~/.ssh/known_hosts
+          # На сервере ключ привязан к scripts/deploy.sh, команда ниже выполняет именно его
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            "root@$DEPLOY_HOST" deploy

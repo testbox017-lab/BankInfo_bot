@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, ForeignKey, Numeric, String, Time, UniqueConstraint, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, Numeric, String, Time, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -36,3 +36,17 @@ class Alert(Base):
     baseline: Mapped[Decimal] = mapped_column(Numeric(14, 5))
 
     user: Mapped[User] = relationship(back_populates="alerts")
+
+
+class RateSnapshot(Base):
+    """История курсов банков для графиков. Пишется планировщиком, только когда курс изменился."""
+
+    __tablename__ = "rate_history"
+    __table_args__ = (Index("ix_rate_history_lookup", "source", "ccy", "ts"),)
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(16))  # значение Source
+    ccy: Mapped[str] = mapped_column(String(8))
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    buy: Mapped[Decimal] = mapped_column(Numeric(14, 5))
+    sale: Mapped[Decimal] = mapped_column(Numeric(14, 5))
