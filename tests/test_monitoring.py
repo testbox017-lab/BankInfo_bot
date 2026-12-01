@@ -104,7 +104,7 @@ async def test_check_sources_reports_outage_and_recovery():
 async def test_never_answered_source_waits_an_hour_from_start():
     out = Outbox()
     health = Health(started_at=NOW)
-    provider = FreshProvider({s: NOW for s in Source if s is not Source.NBU})
+    provider = FreshProvider({s: NOW + timedelta(minutes=65) for s in Source if s is not Source.NBU})
     await check_sources(provider, health, AdminNotifier(frozenset({1}), out), NOW + timedelta(minutes=10))
     assert out.messages == []
     await check_sources(provider, health, AdminNotifier(frozenset({1}), out), NOW + timedelta(minutes=70))
