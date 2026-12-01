@@ -142,6 +142,12 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 
 Тесты автоматически запускаются в GitHub Actions на каждый pull request и push в `main`.
 
+## 🧬 Миграции базы
+
+Схема базы меняется миграциями Alembic (`bot/db/migrations/versions/`). Бот применяет новые миграции сам при запуске, так что после деплоя ничего делать не нужно. База, созданная до появления миграций, при первом запуске помечается ревизией `0001` и обновляется дальше.
+
+Новая миграция после правки `bot/db/models.py`: скопировать последний файл из `versions/`, поднять номер ревизии и описать изменение через `op.add_column` и т. п.; тест `test_migrations_build_schema_matching_models` проверит, что миграции совпадают с моделями.
+
 ## 🖥 Развёртывание на сервере (Ubuntu, Hetzner)
 
 Всё запускается в Docker: бот и PostgreSQL в одном `docker-compose.yml`, данные базы лежат в томе `db-data` и переживают перезапуски.

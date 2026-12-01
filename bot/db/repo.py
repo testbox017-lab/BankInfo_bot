@@ -1,7 +1,7 @@
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,16 +24,49 @@ async def get_user(s: AsyncSession, user_id: int) -> User | None:
     return await s.get(User, user_id)
 
 
-async def set_daily_time(s: AsyncSession, user_id: int, value: time | None) -> None:
+async def set_daily_time(s: AsyncSession, user_id: int, value: time | None, now: datetime) -> None:
+    """now: текущее время по Киеву. Если выбранное время сегодня уже прошло, первая сводка придёт завтра."""
     user = await s.get(User, user_id)
     if user:
         user.daily_time = value
+        if value is not None and value <= now.time().replace(tzinfo=None):
+            user.last_daily_sent = now.date()
         await s.commit()
 
 
-async def users_for_daily(s: AsyncSession, at: time) -> list[User]:
-    res = await s.scalars(select(User).where(User.daily_time == at))
+# Сколько можно опоздать со сводкой (бот перезапускался): позже не досылаем, ждём завтра
+DAILY_GRACE = timedelta(hours=3)
+
+
+async def users_due_daily(s: AsyncSession, now: datetime) -> list[User]:
+    """Кому пора прислать сводку: время наступило, сегодня ещё не слали, опоздание меньше DAILY_GRACE."""
+    today, t = now.date(), now.time().replace(tzinfo=None)
+    earliest = now - DAILY_GRACE
+    earliest_t = earliest.time().replace(tzinfo=None) if earliest.date() == today else time(0, 0)
+    res = await s.scalars(
+        select(User).where(
+            User.daily_time.is_not(None),
+            User.daily_time <= t,
+            User.daily_time >= earliest_t,
+            or_(User.last_daily_sent.is_(None), User.last_daily_sent < today),
+        )
+    )
     return list(res)
+
+
+async def mark_daily_sent(s: AsyncSession, user_ids: list[int], day: date) -> None:
+    if user_ids:
+        await s.execute(update(User).where(User.id.in_(user_ids)).values(last_daily_sent=day))
+        await s.commit()
+
+
+async def disable_notifications(s: AsyncSession, chat_id: int) -> None:
+    """Пользователь заблокировал бота: выключаем сводку и уведомления, чтобы не слать в пустоту."""
+    ids = list(await s.scalars(select(User.id).where(User.chat_id == chat_id)))
+    if ids:
+        await s.execute(update(User).where(User.id.in_(ids)).values(daily_time=None))
+        await s.execute(delete(Alert).where(Alert.user_id.in_(ids)))
+        await s.commit()
 
 
 async def list_alerts(s: AsyncSession, user_id: int) -> list[Alert]:

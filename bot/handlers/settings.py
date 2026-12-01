@@ -1,5 +1,6 @@
 import logging
-from datetime import time
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 from aiogram import F, Router
@@ -23,6 +24,7 @@ from ..services.provider import DataProvider
 from .common import ERROR_TEXT, edit
 
 log = logging.getLogger(__name__)
+KYIV = ZoneInfo("Europe/Kyiv")
 
 
 def _alert_label(kind: str, ccy: str, pct: Decimal) -> str:
@@ -61,7 +63,7 @@ async def cb_daily(call: CallbackQuery) -> None:
 
 async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession, access: AccessControl) -> None:
     value = None if callback_data.value == "off" else time(int(callback_data.value[:2]), int(callback_data.value[2:]))
-    await repo.set_daily_time(session, call.from_user.id, value)
+    await repo.set_daily_time(session, call.from_user.id, value, datetime.now(KYIV))
     await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
 

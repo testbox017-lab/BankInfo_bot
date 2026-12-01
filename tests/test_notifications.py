@@ -58,11 +58,12 @@ async def test_daily_sent_only_at_chosen_time(sm):
     async with sm() as s:
         await repo.upsert_user(s, 1, 100, "a")
         await repo.upsert_user(s, 2, 200, "b")
-        await repo.set_daily_time(s, 1, time(9, 0))
+        await repo.set_daily_time(s, 1, time(9, 0), datetime(2026, 12, 1, 8, 0))
     out = Outbox()
     p = FakeProvider()
     assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 8, 59)) == 0
     assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 9, 0)) == 1
+    assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 9, 1)) == 0  # сегодня уже отправили
     chat, text = out.messages[0]
     assert chat == 100
     assert "наличный" in text and "безналичный" in text and "Золото" in text

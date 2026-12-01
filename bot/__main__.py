@@ -10,7 +10,8 @@ from aiogram.types import BotCommand, BotCommandScopeChat
 from .access import AccessControl
 from .app import build_dispatcher
 from .config import load_config
-from .db.engine import create_tables, make_engine, make_sessionmaker
+from .db.engine import make_engine, make_sessionmaker
+from .db.migrate import migrate
 from .monitoring import AdminNotifier, Health
 from .notifications import scheduler, supervise
 from .services.provider import DataProvider
@@ -51,7 +52,7 @@ async def main() -> None:
     config = load_config()
 
     engine = make_engine(config.database_url)
-    await create_tables(engine)
+    await migrate(engine)
     sessionmaker = make_sessionmaker(engine)
 
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))

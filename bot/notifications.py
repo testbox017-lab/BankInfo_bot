@@ -1,12 +1,13 @@
 """Ежедневная рассылка и уведомления о смене курса."""
 import asyncio
 import logging
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from html import escape
 from typing import Awaitable, Callable
 from zoneinfo import ZoneInfo
 
+from aiogram.exceptions import TelegramForbiddenError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .db import repo
@@ -72,19 +73,25 @@ async def build_digest(provider: DataProvider, now: datetime) -> str:
 
 
 async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, now: datetime) -> int:
-    slot = time(now.hour, now.minute)
+    """now: время по Киеву. Шлёт и тем, чья сводка пропущена из-за перезапуска (до 3 часов назад)."""
     async with sessionmaker() as s:
-        users = await repo.users_for_daily(s, slot)
-    if not users:
-        return 0
+        users = await repo.users_due_daily(s, now)
+        if not users:
+            return 0
+        # Помечаем до отправки: если бот упадёт посреди рассылки, второй раз не пришлём
+        await repo.mark_daily_sent(s, [u.id for u in users], now.date())
     text = await build_digest(provider, now)
+    blocked = []
     for user in users:
-        await _safe_send(send, user.chat_id, text)
+        if not await _safe_send(send, user.chat_id, text):
+            blocked.append(user.chat_id)
+    await _disable_blocked(sessionmaker, blocked)
     return len(users)
 
 
 async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider, send: Send) -> int:
     sent = 0
+    blocked: list[int] = []
     async with sessionmaker() as s:
         alerts = await repo.all_alerts(s)
         current: dict[str, dict[str, Decimal]] = {}
@@ -97,18 +104,34 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
             value = current.get(alert.kind, {}).get(alert.ccy)
             if value is None or not alert_triggered(alert, value):
                 continue
-            await _safe_send(send, alert.user.chat_id, alert_text(alert, value))
+            if not await _safe_send(send, alert.user.chat_id, alert_text(alert, value)):
+                blocked.append(alert.user.chat_id)
             alert.baseline = value  # следующий порог считаем от нового значения
             sent += 1
         await s.commit()
+    await _disable_blocked(sessionmaker, blocked)
     return sent
 
 
-async def _safe_send(send: Send, chat_id: int, text: str) -> None:
+async def _safe_send(send: Send, chat_id: int, text: str) -> bool:
+    """False, только если пользователь заблокировал бота; прочие ошибки логируем."""
     try:
         await send(chat_id, text)
+    except TelegramForbiddenError:
+        log.info("Чат %s заблокировал бота", chat_id)
+        return False
     except Exception:
         log.exception("Не удалось отправить сообщение в чат %s", chat_id)
+    return True
+
+
+async def _disable_blocked(sessionmaker: async_sessionmaker, chat_ids: list[int]) -> None:
+    if not chat_ids:
+        return
+    async with sessionmaker() as s:
+        for chat_id in set(chat_ids):
+            await repo.disable_notifications(s, chat_id)
+    log.info("Выключил сводку и уведомления для заблокировавших бота: %s", sorted(set(chat_ids)))
 
 
 async def tick(
