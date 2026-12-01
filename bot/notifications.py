@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from .db import repo
 from .db.models import Alert
 from .history import HistoryRecorder
-from .formatting import format_metals, format_rates, money, rate_str
+from .formatting import ccy_name, format_metals, format_rates, money, rate_str
 from .services.sources import Source
 from .services.provider import DataProvider
 
@@ -37,7 +37,7 @@ def alert_text(alert: Alert, current: Decimal) -> str:
     source = Source(alert.kind)
     what = "курс" if source is Source.NBU else "продажа"
     return (
-        f"{arrow} <b>{alert.ccy}</b> ({source.title}) изменился на "
+        f"{arrow} <b>{ccy_name(alert.ccy)}</b>, {source.title}: изменился на "
         f"{money(pct)}%: {what} {rate_str(alert.baseline)} → {rate_str(current)} UAH"
     )
 

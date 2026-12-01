@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import history
 from ..charts import has_enough_points, render
+from ..formatting import ccy_name
 from ..keyboards import PERIOD_TITLES, Chart, chart_menu
 from ..services.provider import DataProvider
 from ..services.sources import Source
@@ -39,7 +40,7 @@ async def build_chart(
     title = f"{ccy}/UAH · {source.title} · {PERIOD_TITLES[days].lower()}"
     async with _render_lock:
         png = await asyncio.to_thread(render, data, title, KYIV)
-    return png, f"📈 {ccy}/UAH, {source.title}, {PERIOD_TITLES[days].lower()}"
+    return png, f"📈 {ccy_name(ccy)} к гривне, {source.title}, {PERIOD_TITLES[days].lower()}"
 
 
 async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProvider, session: AsyncSession) -> None:

@@ -10,6 +10,19 @@ FLAGS = {
     "CAD": "🇨🇦", "JPY": "🇯🇵", "CNY": "🇨🇳", "TRY": "🇹🇷", "BTC": "₿",
 }
 
+# Названия валют: показываем в скобках после кода
+CURRENCY_NAMES = {
+    "USD": "доллар США", "EUR": "евро", "PLN": "польский злотый", "GBP": "британский фунт",
+    "CHF": "швейцарский франк", "CZK": "чешская крона", "CAD": "канадский доллар", "JPY": "японская иена",
+    "CNY": "китайский юань", "TRY": "турецкая лира", "BTC": "биткоин", "UAH": "гривна",
+}
+
+
+def ccy_name(ccy: str) -> str:
+    """«USD» -> «USD (доллар США)»; неизвестный код остаётся как есть."""
+    name = CURRENCY_NAMES.get(ccy)
+    return f"{ccy} ({name})" if name else ccy
+
 
 def money(value: Decimal, places: str = "0.01") -> str:
     q = value.quantize(Decimal(places), rounding=ROUND_HALF_UP)
@@ -27,10 +40,14 @@ def rate_str(value: Decimal) -> str:
 def rate_line(r: CurrencyRate) -> str:
     flag = FLAGS.get(r.ccy, "💱")
     if r.buy == r.sale:
-        return f"{flag} <b>{escape(r.ccy)}</b>: {rate_str(r.sale)} {escape(r.base_ccy)}"
+        return f"{flag} <b>{escape(r.ccy)}</b> ({_name(r.ccy)}): {rate_str(r.sale)} {escape(r.base_ccy)}"
     return (
-        f"{flag} <b>{escape(r.ccy)}</b>: покупка {rate_str(r.buy)} / продажа {rate_str(r.sale)} {escape(r.base_ccy)}"
+        f"{flag} <b>{escape(r.ccy)}</b> ({_name(r.ccy)}): покупка {rate_str(r.buy)} / продажа {rate_str(r.sale)} {escape(r.base_ccy)}"
     )
+
+
+def _name(ccy: str) -> str:
+    return escape(CURRENCY_NAMES.get(ccy, "валюта"))
 
 
 def format_rates(rates: list[CurrencyRate], source: Source, now: datetime, only: list[str] | None = None) -> str:

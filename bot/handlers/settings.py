@@ -7,7 +7,7 @@ from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import repo
-from ..formatting import rate_str
+from ..formatting import ccy_name, rate_str
 from ..keyboards import (
     Settings,
     alert_ccy_menu,
@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 
 def _alert_label(kind: str, ccy: str, pct: Decimal) -> str:
-    return f"{ccy}, {Source(kind).title}, ±{pct.normalize():f}%"
+    return f"{ccy_name(ccy)}, {Source(kind).title}, ±{pct.normalize():f}%"
 
 
 async def _settings_text(session: AsyncSession, user_id: int) -> str:
@@ -90,7 +90,7 @@ async def cb_alert_kind(call: CallbackQuery, callback_data: Settings, provider: 
 
 async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings) -> None:
     kind, ccy = callback_data.value.split("|")
-    await edit(call, f"При каком изменении курса {ccy} присылать уведомление?",
+    await edit(call, f"При каком изменении курса {ccy_name(ccy)} присылать уведомление?",
                alert_threshold_menu(Source(kind), ccy))
 
 
@@ -112,7 +112,7 @@ async def cb_alert_thr(
     await repo.upsert_alert(session, call.from_user.id, kind.value, ccy, Decimal(pct_raw), baseline)
     await _alerts_screen(
         call, session,
-        f"✅ Готово: сообщу, когда курс {ccy} ({kind.title}) отойдёт от {rate_str(baseline)} на {pct_raw}%.\n\n",
+        f"✅ Готово: сообщу, когда курс {ccy_name(ccy)} ({kind.title}) отойдёт от {rate_str(baseline)} на {pct_raw}%.\n\n",
     )
 
 

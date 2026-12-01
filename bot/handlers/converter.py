@@ -7,7 +7,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..converter import convert, parse_amount
-from ..formatting import money, rate_str
+from ..formatting import ccy_name, money, rate_str
 from ..keyboards import Conv, converter_menu
 from ..services.sources import Source
 from ..services.provider import DataProvider
@@ -40,7 +40,7 @@ async def converter_screen(
     kb = converter_menu(source, ccy, direction, list(rates))
 
     head = f"<b>💱 Конвертер</b> ({source.title})"
-    pair = f"UAH → {ccy}" if direction == "buy" else f"{ccy} → UAH"
+    pair = f"UAH → {ccy_name(ccy)}" if direction == "buy" else f"{ccy_name(ccy)} → UAH"
     if amount_text is None:
         return f"{head}\n\nНаправление: {pair}\nНажмите сумму на кнопке или напишите её сообщением, например <code>2500</code>.", kb, ccy
 
@@ -51,7 +51,7 @@ async def converter_screen(
     rate_note = f"по курсу {c.rate_kind} {rate_str(c.rate)}" if c.rate_kind else f"по курсу {rate_str(c.rate)}"
     return (
         f"{head}\n\n<b>{money(c.amount)} {c.from_ccy} = {money(c.result)} {c.to_ccy}</b>\n"
-        f"<i>{rate_note} UAH за 1 {ccy}</i>\n\nМожно написать другую сумму сообщением.",
+        f"<i>{rate_note} UAH за 1 {ccy_name(ccy)}</i>\n\nМожно написать другую сумму сообщением.",
         kb,
         ccy,
     )
