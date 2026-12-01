@@ -82,8 +82,34 @@ docker compose up -d --build
 | Статус | `docker compose ps` |
 | Логи бота (выход Ctrl+C) | `docker compose logs -f bot` |
 | Перезапуск после правки .env | `docker compose up -d` |
-| Обновить до свежего кода | `git pull && docker compose up -d --build` |
+| Обновить до свежего кода вручную | `./scripts/deploy.sh` |
 | Остановить | `docker compose down` |
 | Бэкап базы | `docker compose exec -T db pg_dump -U bankinfo bankinfo > backup.sql` |
 
 `docker compose down -v` удалит и базу вместе с настройками пользователей, без нужды так не делайте.
+
+## Автодеплой из GitHub
+
+После каждого push (или merge PR) в `main` GitHub Actions прогоняет тесты и, если они зелёные, заходит на сервер по SSH и запускает `scripts/deploy.sh`: `git pull`, `docker compose up -d --build`, проверка, что бот поднялся. Ход выкладки виден во вкладке **Actions** репозитория, шаг `deploy`.
+
+Ключ для GitHub отдельный и умеет только запускать `scripts/deploy.sh`: войти с ним в консоль сервера нельзя.
+
+**Настройка (один раз), на сервере под root:**
+
+```bash
+cd ~/BankInfo_bot && git pull
+ssh-keygen -t ed25519 -N "" -C github-deploy -f ~/.ssh/github_deploy
+echo "command=\"$HOME/BankInfo_bot/scripts/deploy.sh\",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty $(cat ~/.ssh/github_deploy.pub)" >> ~/.ssh/authorized_keys
+```
+
+Затем в репозитории **Settings → Secrets and variables → Actions → New repository secret** добавить три секрета:
+
+| Имя | Значение |
+| --- | --- |
+| `DEPLOY_HOST` | IP-адрес сервера |
+| `DEPLOY_SSH_KEY` | весь вывод `cat ~/.ssh/github_deploy`, включая строки `-----BEGIN…` и `-----END…` |
+| `DEPLOY_HOST_KEY` | вывод `cat /etc/ssh/ssh_host_ed25519_key.pub` |
+
+Пока секретов нет, шаг `deploy` просто пропускается с предупреждением.
+
+Отключить автодеплой: удалить строку с `github-deploy` из `~/.ssh/authorized_keys` на сервере.
