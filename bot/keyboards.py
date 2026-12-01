@@ -10,6 +10,14 @@ class Nav(CallbackData, prefix="nav"):
     kind: str | None = None  # для rates: значение Source (cash | cashless | mono | nbu)
 
 
+class Conv(CallbackData, prefix="cv"):
+    """Экран конвертера: источник курса, валюта, направление, сумма (если нажата готовая)."""
+    src: str         # значение Source
+    ccy: str
+    dir: str         # buy: гривны -> валюта, sell: валюта -> гривны
+    amount: str | None = None
+
+
 class Settings(CallbackData, prefix="set"):
     action: str
     value: str | None = None
@@ -23,8 +31,9 @@ def main_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="💵 Курсы валют", callback_data=Nav(screen="rates", kind=Source.PRIVAT_CASH.value))
     kb.button(text="🥇 Металлы", callback_data=Nav(screen="metals"))
+    kb.button(text="💱 Конвертер", callback_data=Conv(src=Source.PRIVAT_CASH.value, ccy="USD", dir="buy"))
     kb.button(text="⚙️ Рассылка и уведомления", callback_data=Settings(action="open"))
-    kb.adjust(2, 1)
+    kb.adjust(2, 1, 1)
     return kb.as_markup()
 
 
@@ -111,4 +120,34 @@ def alert_threshold_menu(kind: Source, ccy: str) -> InlineKeyboardMarkup:
         kb.button(text=f"{t}%", callback_data=Settings(action="alert_thr", value=f"{kind.value}|{ccy}|{t}"))
     kb.button(text="⬅️ Назад", callback_data=Settings(action="alert_kind", value=kind.value))
     kb.adjust(4, 1)
+    return kb.as_markup()
+
+
+CONV_SOURCES = [
+    (Source.PRIVAT_CASH, "Приват нал"),
+    (Source.PRIVAT_CASHLESS, "Приват безнал"),
+    (Source.MONO, "Моно"),
+    (Source.NBU, "НБУ"),
+]
+CONV_AMOUNTS = ["100", "500", "1000", "5000"]
+
+
+def converter_menu(source: Source, ccy: str, direction: str, currencies: list[str]) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    sizes = []
+    for s, title in CONV_SOURCES:
+        kb.button(text=("✅ " if s is source else "") + title, callback_data=Conv(src=s.value, ccy=ccy, dir=direction))
+    sizes.append(4)
+    for c in currencies:
+        kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Conv(src=source.value, ccy=c, dir=direction))
+    sizes += [5] * (len(currencies) // 5) + ([len(currencies) % 5] if len(currencies) % 5 else [])
+    for d, title in (("buy", f"UAH → {ccy}"), ("sell", f"{ccy} → UAH")):
+        kb.button(text=("✅ " if d == direction else "") + title, callback_data=Conv(src=source.value, ccy=ccy, dir=d))
+    sizes.append(2)
+    for a in CONV_AMOUNTS:
+        kb.button(text=a, callback_data=Conv(src=source.value, ccy=ccy, dir=direction, amount=a))
+    sizes.append(len(CONV_AMOUNTS))
+    kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
+    sizes.append(1)
+    kb.adjust(*sizes)
     return kb.as_markup()

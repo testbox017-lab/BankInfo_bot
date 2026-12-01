@@ -150,3 +150,11 @@ async def test_fetch_over_http(fake_api, monkeypatch):
         mono_rates = await mono.fetch_rates(s)
     assert seen["coursid"] == "11"
     assert len(rates) == 2 and len(metals) == 4 and len(mono_rates) == 3
+
+
+def test_parse_amount():
+    from bot.converter import parse_amount
+    assert parse_amount("1 000,50") == Decimal("1000.50")
+    assert parse_amount("2500") == Decimal("2500")
+    for bad in ("", "abc", "0", "-5", "NaN", "inf", "1e20"):
+        assert parse_amount(bad) is None, bad
