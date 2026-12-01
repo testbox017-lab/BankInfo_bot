@@ -1,0 +1,21 @@
+# Раз в неделю Dependabot открывает PR с обновлениями зависимостей и сообщает об уязвимостях.
+# Каждый такой PR проходит тесты; после merge он выкатывается автодеплоем, как обычно.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      dev-tools:
+        patterns: ["pytest*", "ruff", "mypy", "aiosqlite"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

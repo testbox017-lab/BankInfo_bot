@@ -6,13 +6,14 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ..comparison import collect
+from ..constants import KYIV
 from ..formatting import format_compare
-from ..keyboards import Cmp, compare_menu
+from ..keyboards import Cmp, CmpKind, compare_menu
 from ..services.provider import DataProvider
-from .common import KYIV, edit
+from .common import edit
 
 
-async def compare_screen(provider: DataProvider, ccy: str, kind: str) -> tuple[str, InlineKeyboardMarkup]:
+async def compare_screen(provider: DataProvider, ccy: str, kind: CmpKind) -> tuple[str, InlineKeyboardMarkup]:
     rows, nbu = await collect(provider, kind, [ccy])
     return format_compare(ccy, kind, rows[ccy], nbu.get(ccy), datetime.now(KYIV)), compare_menu(ccy, kind)
 

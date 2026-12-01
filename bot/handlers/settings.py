@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime, time
-from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 from aiogram import F, Router
@@ -8,6 +7,7 @@ from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..access import AccessControl
+from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
 from ..formatting import ccy_name, rate_str
 from ..keyboards import (
@@ -19,12 +19,11 @@ from ..keyboards import (
     daily_menu,
     settings_menu,
 )
-from ..services.sources import Source
 from ..services.provider import DataProvider
-from .common import ERROR_TEXT, edit
+from ..services.sources import Source
+from .common import edit
 
 log = logging.getLogger(__name__)
-KYIV = ZoneInfo("Europe/Kyiv")
 
 
 def _alert_label(kind: str, ccy: str, pct: Decimal) -> str:
@@ -46,7 +45,7 @@ async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str
     alerts = await repo.list_alerts(session, call.from_user.id)
     if alerts:
         lines = [_alert_label(a.kind, a.ccy, a.threshold_pct) for a in alerts]
-        body = "Пришлю сообщение, когда курс продажи (у НБУ официальный курс) изменится на заданный процент. Нажмите на уведомление, чтобы удалить его.\n\n" + "\n".join(f"• {l}" for l in lines)
+        body = "Пришлю сообщение, когда курс продажи (у НБУ официальный курс) изменится на заданный процент. Нажмите на уведомление, чтобы удалить его.\n\n" + "\n".join(f"• {line}" for line in lines)
     else:
         body = "Уведомлений пока нет. Добавьте первое: выберите банк, валюту и порог в процентах."
     kb = alerts_menu([(a.id, _alert_label(a.kind, a.ccy, a.threshold_pct)) for a in alerts])
@@ -62,7 +61,8 @@ async def cb_daily(call: CallbackQuery) -> None:
 
 
 async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession, access: AccessControl) -> None:
-    value = None if callback_data.value == "off" else time(int(callback_data.value[:2]), int(callback_data.value[2:]))
+    raw = callback_data.value or "off"  # формат проверен в Settings: "off" или "HHMM"
+    value = None if raw == "off" else time(int(raw[:2]), int(raw[2:]))
     await repo.set_daily_time(session, call.from_user.id, value, datetime.now(KYIV))
     await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
@@ -72,7 +72,7 @@ async def cb_alerts(call: CallbackQuery, session: AsyncSession) -> None:
 
 
 async def cb_alert_del(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
-    await repo.delete_alert(session, call.from_user.id, int(callback_data.value))
+    await repo.delete_alert(session, call.from_user.id, int(callback_data.value or 0))
     await _alerts_screen(call, session, "Уведомление удалено.\n\n")
 
 
@@ -92,7 +92,7 @@ async def cb_alert_kind(call: CallbackQuery, callback_data: Settings, provider: 
 
 
 async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings) -> None:
-    kind, ccy = callback_data.value.split("|")
+    kind, ccy = (callback_data.value or "").split("|")
     await edit(call, f"При каком изменении курса {ccy_name(ccy)} присылать уведомление?",
                alert_threshold_menu(Source(kind), ccy))
 
@@ -100,7 +100,7 @@ async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings) -> None:
 async def cb_alert_thr(
     call: CallbackQuery, callback_data: Settings, session: AsyncSession, provider: DataProvider
 ) -> None:
-    kind_raw, ccy, pct_raw = callback_data.value.split("|")
+    kind_raw, ccy, pct_raw = (callback_data.value or "").split("|")
     kind = Source(kind_raw)
     try:
         rates = {r.ccy: r for r in await provider.rates(kind)}

@@ -199,6 +199,7 @@ def test_parse_nbu_history():
 def test_render_chart_png():
     from datetime import timedelta, timezone
     from zoneinfo import ZoneInfo
+
     from bot.charts import render
     from bot.history import ChartData, Series
     end = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)

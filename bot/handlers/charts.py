@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
 
 from aiogram import Router
 from aiogram.exceptions import TelegramBadRequest
@@ -11,14 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import history
 from ..charts import has_enough_points, render
+from ..constants import ERROR_TEXT, KYIV
 from ..formatting import ccy_name
 from ..keyboards import PERIOD_TITLES, Chart, chart_menu
 from ..services.provider import DataProvider
 from ..services.sources import Source
-from .common import ERROR_TEXT
 
 log = logging.getLogger(__name__)
-KYIV = ZoneInfo("Europe/Kyiv")
 _render_lock = asyncio.Lock()  # pyplot не потокобезопасен
 
 

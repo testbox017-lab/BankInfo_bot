@@ -2,15 +2,16 @@
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
-from typing import Awaitable, Callable
 
 import aiohttp
 from aiogram.types import ErrorEvent
 
+from .constants import ERROR_TEXT, KYIV
 from .services.sources import Source
 
 log = logging.getLogger(__name__)
@@ -20,7 +21,6 @@ Send = Callable[[int, str], Awaitable[None]]
 HEARTBEAT_FILE = Path(os.getenv("HEARTBEAT_FILE", "/tmp/bankinfo-heartbeat"))
 SOURCE_DOWN_AFTER = timedelta(hours=1)  # сколько банк может не отвечать, прежде чем писать админу
 NOTIFY_EVERY = timedelta(minutes=30)    # одна и та же ошибка не чаще раза в 30 минут
-ERROR_TEXT = "Не удалось получить данные, попробуйте чуть позже."
 
 
 class AdminNotifier:
@@ -92,7 +92,7 @@ async def check_sources(provider, health: Health, notifier: AdminNotifier, now: 
         is_down = now - (ok_at or health.started_at) > SOURCE_DOWN_AFTER
         if is_down and source not in health.down:
             health.down.add(source)
-            since = f"с {ok_at.astimezone(_kyiv()):%H:%M}" if ok_at else "с запуска бота"
+            since = f"с {ok_at.astimezone(KYIV):%H:%M}" if ok_at else "с запуска бота"
             await notifier.notify(f"source:{source.value}", f"⚠️ <b>{source.title}</b> не отвечает {since}. "
                                   "Бот показывает последние полученные данные.", force=True)
         elif not is_down and source in health.down:
@@ -117,8 +117,3 @@ async def on_error(event: ErrorEvent, notifier: AdminNotifier | None = None) -> 
         detail = escape(f"{type(exc).__name__}: {exc}"[:300])
         await notifier.notify(f"error:{type(exc).__name__}", f"🛑 <b>Ошибка в боте</b> ({where})\n<code>{detail}</code>\n\nПодробности в логах: <code>docker compose logs bot</code>")
     return True
-
-
-def _kyiv():
-    from zoneinfo import ZoneInfo
-    return ZoneInfo("Europe/Kyiv")

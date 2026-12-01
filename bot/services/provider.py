@@ -1,8 +1,8 @@
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Awaitable, Callable, TypeVar
 
 import aiohttp
 
@@ -12,7 +12,6 @@ from .models import CurrencyRate, MetalPrice
 from .sources import Source
 
 log = logging.getLogger(__name__)
-T = TypeVar("T")
 
 TIMEOUT = aiohttp.ClientTimeout(total=8)
 USER_AGENT = "BankInfoBot/1.0 (+https://github.com/testbox017-lab/BankInfo_bot)"
@@ -26,7 +25,7 @@ def _retryable(e: BaseException) -> bool:
     return isinstance(e, (aiohttp.ClientError, asyncio.TimeoutError))
 
 
-async def with_retry(fetch: Callable[[], Awaitable[T]], delay: float | None = None) -> T:
+async def with_retry[T](fetch: Callable[[], Awaitable[T]], delay: float | None = None) -> T:
     """Один повтор при временной ошибке сети."""
     try:
         return await fetch()

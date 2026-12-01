@@ -1,7 +1,6 @@
+import os
 from datetime import datetime, time
 from decimal import Decimal
-
-import os
 
 import pytest
 
@@ -10,7 +9,15 @@ from bot.db import repo
 from bot.db.engine import create_tables, make_engine, make_sessionmaker
 from bot.db.models import Base
 from bot.keyboards import (
-    alert_ccy_menu, alert_kind_menu, chart_menu, converter_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, rates_menu,
+    alert_ccy_menu,
+    alert_kind_menu,
+    alert_threshold_menu,
+    alerts_menu,
+    chart_menu,
+    converter_menu,
+    daily_menu,
+    main_menu,
+    rates_menu,
     settings_menu,
 )
 from bot.services.models import CurrencyRate, MetalPrice

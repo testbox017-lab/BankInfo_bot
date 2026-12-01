@@ -126,7 +126,7 @@ def parse_ukrsib(html: str) -> dict[Source, list[CurrencyRate]]:
             nums = re.findall(r"(?<![\d.,])" + NUM + r"(?![\d.,])", body)
             if len(nums) < 4:
                 continue
-            values = dict(zip(("buy_card", "buy_cash", "sale_card", "sale_cash"), nums))
+            values = dict(zip(("buy_card", "buy_cash", "sale_card", "sale_cash"), nums, strict=False))
         if r := _rate(ccy, values["buy_cash"], values["sale_cash"]):
             cash[ccy] = r
         if r := _rate(ccy, values["buy_card"], values["sale_card"]):

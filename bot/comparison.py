@@ -22,7 +22,7 @@ async def collect(provider, kind: str, ccys: list[str]) -> tuple[dict[str, list[
     results = await asyncio.gather(*(provider.rates(s) for s in sources), provider.rates(Source.NBU),
                                    return_exceptions=True)
     rows: dict[str, list[Row]] = {c: [] for c in ccys}
-    for source, result in zip(sources, results):
+    for source, result in zip(sources, results, strict=False):  # последний результат: НБУ
         if isinstance(result, BaseException):
             log.warning("Сравнение: нет курсов %s: %r", source.value, result)
             result = []

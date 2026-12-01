@@ -1,7 +1,8 @@
 """Кто может пользоваться ботом: ALLOWED_USERS из .env плюс одобренные запросы из БД."""
 import logging
+from collections.abc import Awaitable, Callable
 from html import escape
-from typing import Any, Awaitable, Callable, Literal
+from typing import Any, Literal
 
 from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.filters import Command
@@ -10,10 +11,9 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, Telegram
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from .constants import MENU_TEXT
 from .db import repo
 from .keyboards import main_menu
-
-MENU_TEXT = "Выберите, что показать:"
 
 log = logging.getLogger(__name__)
 

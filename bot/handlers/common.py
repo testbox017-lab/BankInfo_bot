@@ -1,22 +1,19 @@
 import logging
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from ..constants import ERROR_TEXT, KYIV, MENU_TEXT
 from ..formatting import format_metals, format_rates
 from ..keyboards import Nav, main_menu, metals_menu, rates_menu
-from ..services.sources import Source
 from ..services.provider import DataProvider
+from ..services.sources import Source
 
 log = logging.getLogger(__name__)
-KYIV = ZoneInfo("Europe/Kyiv")
 
-MENU_TEXT = "Выберите, что показать:"
-ERROR_TEXT = "Не удалось получить данные, попробуйте чуть позже."
 
 
 def fetched_at(provider: DataProvider, source: Source) -> datetime | None:
@@ -75,6 +72,11 @@ async def cb_metals(call: CallbackQuery, provider: DataProvider) -> None:
 
 
 async def edit(call: CallbackQuery, text: str, kb: InlineKeyboardMarkup) -> None:
+    if not isinstance(call.message, Message):
+        # Сообщение старше 48 часов Telegram отдаёт без содержимого, править его нельзя: шлём новое
+        await call.bot.send_message(call.from_user.id, text, reply_markup=kb)
+        await call.answer()
+        return
     try:
         await call.message.edit_text(text, reply_markup=kb)
     except TelegramBadRequest as e:
