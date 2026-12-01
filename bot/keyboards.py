@@ -74,10 +74,14 @@ def metals_menu() -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def settings_menu() -> InlineKeyboardMarkup:
+def settings_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
+    from .access import Access  # локальный импорт: access.py не зависит от клавиатур
+
     kb = InlineKeyboardBuilder()
     kb.button(text="🕘 Ежедневная рассылка", callback_data=Settings(action="daily"))
     kb.button(text="🔔 Уведомления о курсе", callback_data=Settings(action="alerts"))
+    if is_admin:
+        kb.button(text="👥 Пользователи бота", callback_data=Access(action="list"))
     kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
     kb.adjust(1)
     return kb.as_markup()

@@ -5,7 +5,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from .models import Alert, RateSnapshot, User
+from .models import AccessRequest, Alert, RateSnapshot, User
 
 
 async def upsert_user(s: AsyncSession, user_id: int, chat_id: int, username: str | None) -> User:
@@ -89,3 +89,43 @@ async def history(s: AsyncSession, source: str, ccy: str, since: datetime) -> li
 
 async def first_snapshot_time(s: AsyncSession, source: str) -> datetime | None:
     return await s.scalar(select(func.min(RateSnapshot.ts)).where(RateSnapshot.source == source))
+
+
+async def get_access(s: AsyncSession, user_id: int) -> AccessRequest | None:
+    return await s.get(AccessRequest, user_id)
+
+
+async def save_access_request(
+    s: AsyncSession, user_id: int, chat_id: int, name: str, username: str | None
+) -> AccessRequest:
+    req = await s.get(AccessRequest, user_id)
+    if req is None:
+        req = AccessRequest(user_id=user_id, chat_id=chat_id, name=name[:128], username=username, status="pending")
+        s.add(req)
+    else:
+        req.chat_id, req.name, req.username, req.status = chat_id, name[:128], username, "pending"
+    await s.commit()
+    return req
+
+
+async def set_access_status(s: AsyncSession, user_id: int, status: str) -> AccessRequest | None:
+    req = await s.get(AccessRequest, user_id)
+    if req:
+        req.status = status
+        if status != "approved":
+            # без доступа рассылка и уведомления не нужны
+            await s.execute(delete(Alert).where(Alert.user_id == user_id))
+            await s.execute(delete(User).where(User.id == user_id))
+        await s.commit()
+    return req
+
+
+async def approved_ids(s: AsyncSession) -> set[int]:
+    return set(await s.scalars(select(AccessRequest.user_id).where(AccessRequest.status == "approved")))
+
+
+async def approved_users(s: AsyncSession) -> list[AccessRequest]:
+    res = await s.scalars(
+        select(AccessRequest).where(AccessRequest.status == "approved").order_by(AccessRequest.name)
+    )
+    return list(res)
