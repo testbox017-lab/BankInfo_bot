@@ -10,8 +10,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .db import repo
 from .db.models import Alert
-from .formatting import KIND_TITLES, format_metals, format_rates, money
-from .services.privat import RateKind
+from .formatting import format_metals, format_rates, money, rate_str
+from .services.sources import Source
 from .services.provider import DataProvider
 
 log = logging.getLogger(__name__)
@@ -33,19 +33,25 @@ def alert_triggered(alert: Alert, current: Decimal) -> bool:
 def alert_text(alert: Alert, current: Decimal) -> str:
     pct = change_pct(alert.baseline, current)
     arrow = "📈" if pct > 0 else "📉"
+    source = Source(alert.kind)
+    what = "курс" if source is Source.NBU else "продажа"
     return (
-        f"{arrow} <b>{alert.ccy}</b> ({KIND_TITLES[RateKind(alert.kind)]}) изменился на "
-        f"{money(pct)}%: продажа {money(alert.baseline)} → {money(current)} UAH"
+        f"{arrow} <b>{alert.ccy}</b> ({source.title}) изменился на "
+        f"{money(pct)}%: {what} {rate_str(alert.baseline)} → {rate_str(current)} UAH"
     )
+
+
+# В ежедневной сводке только основные валюты, иначе сообщение слишком длинное
+DIGEST_CCYS = ["USD", "EUR", "PLN", "GBP"]
 
 
 async def build_digest(provider: DataProvider, now: datetime) -> str:
     parts = []
-    for kind in (RateKind.CASH, RateKind.CASHLESS):
+    for source in Source:
         try:
-            parts.append(format_rates(await provider.rates(kind), kind, now))
+            parts.append(format_rates(await provider.rates(source), source, now, only=DIGEST_CCYS))
         except Exception:
-            log.exception("Дайджест: не удалось получить курсы %s", kind.value)
+            log.exception("Дайджест: не удалось получить курсы %s", source.value)
     try:
         parts.append(format_metals(await provider.metals()))
     except Exception:
@@ -74,7 +80,7 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
         current: dict[str, dict[str, Decimal]] = {}
         for kind in {a.kind for a in alerts}:
             try:
-                current[kind] = {r.ccy: r.sale for r in await provider.rates(RateKind(kind))}
+                current[kind] = {r.ccy: r.sale for r in await provider.rates(Source(kind))}
             except Exception:
                 log.exception("Уведомления: не удалось получить курсы %s", kind)
         for alert in alerts:

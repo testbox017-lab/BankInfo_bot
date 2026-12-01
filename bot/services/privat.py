@@ -1,21 +1,13 @@
 """Курсы валют ПриватБанка: https://api.privatbank.ua/#p24/exchange"""
 from decimal import Decimal
-from enum import Enum
 
 import aiohttp
 
 from .models import CurrencyRate
 
 URL = "https://api.privatbank.ua/p24api/pubinfo"
-
-
-class RateKind(str, Enum):
-    CASH = "cash"          # наличный курс в отделениях
-    CASHLESS = "cashless"  # безналичный (карточный) курс
-
-    @property
-    def course_id(self) -> int:
-        return 5 if self is RateKind.CASH else 11
+CASH_COURSE_ID = 5       # наличный курс в отделениях
+CASHLESS_COURSE_ID = 11  # безналичный курс
 
 
 def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
@@ -30,8 +22,8 @@ def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
     ]
 
 
-async def fetch_rates(session: aiohttp.ClientSession, kind: RateKind) -> list[CurrencyRate]:
-    params = {"exchange": "", "coursid": str(kind.course_id)}
+async def fetch_rates(session: aiohttp.ClientSession, cash: bool) -> list[CurrencyRate]:
+    params = {"exchange": "", "coursid": str(CASH_COURSE_ID if cash else CASHLESS_COURSE_ID)}
     async with session.get(URL, params=params) as resp:
         resp.raise_for_status()
         return parse_rates(await resp.json(content_type=None))

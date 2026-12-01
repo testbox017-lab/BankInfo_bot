@@ -13,7 +13,7 @@ from bot.db import repo
 from bot.db.engine import create_tables, make_engine, make_sessionmaker
 from bot.db.models import Base
 from bot.app import build_dispatcher
-from bot.keyboards import Settings
+from bot.keyboards import Nav, Settings
 from tests.test_notifications import FakeProvider
 
 DB_URL = os.getenv("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
@@ -82,6 +82,18 @@ async def test_rates_command(env):
     dp, bot, session, _ = env
     await dp.feed_update(bot, msg("/rates"))
     assert "USD" in session.calls[0].text
+
+
+async def test_switch_bank_buttons(env):
+    dp, bot, session, _ = env
+    await dp.feed_update(bot, cb(Nav(screen="rates", kind="mono").pack()))
+    edit = session.calls[-2]
+    assert "Монобанк" in edit.text and "PLN" in edit.text
+    buttons = [b.text for row in edit.reply_markup.inline_keyboard for b in row]
+    assert "✅ Монобанк" in buttons and "Наличный" not in buttons
+    await dp.feed_update(bot, cb(Nav(screen="rates", kind="cash").pack()))
+    buttons = [b.text for row in session.calls[-2].reply_markup.inline_keyboard for b in row]
+    assert "✅ ПриватБанк" in buttons and "✅ Наличный" in buttons
 
 
 async def test_settings_flow_creates_alert_and_daily(env):

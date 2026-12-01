@@ -10,19 +10,23 @@ from bot.db import repo
 from bot.db.engine import create_tables, make_engine, make_sessionmaker
 from bot.db.models import Base
 from bot.keyboards import (
-    alert_ccy_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, settings_menu,
+    alert_ccy_menu, alert_kind_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, rates_menu,
+    settings_menu,
 )
 from bot.services.models import CurrencyRate, MetalPrice
-from bot.services.privat import RateKind
+from bot.services.sources import Source
 
 
 class FakeProvider:
     def __init__(self):
-        self.sale = {RateKind.CASH: {"USD": Decimal("42.00"), "EUR": Decimal("49.00")},
-                     RateKind.CASHLESS: {"USD": Decimal("41.80")}}
+        self.sale = {Source.PRIVAT_CASH: {"USD": Decimal("42.00"), "EUR": Decimal("49.00")},
+                     Source.PRIVAT_CASHLESS: {"USD": Decimal("41.80")},
+                     Source.MONO: {"USD": Decimal("41.90"), "PLN": Decimal("11.50")},
+                     Source.NBU: {"USD": Decimal("41.70"), "JPY": Decimal("0.2781")}}
 
-    async def rates(self, kind):
-        return [CurrencyRate(c, "UAH", v - 1, v) for c, v in self.sale[kind].items()]
+    async def rates(self, source):
+        spread = 0 if source is Source.NBU else 1
+        return [CurrencyRate(c, "UAH", v - spread, v) for c, v in self.sale[source].items()]
 
     async def metals(self):
         return [MetalPrice("XAU", "Золото", Decimal("170000"), datetime(2026, 12, 1).date())]
@@ -58,6 +62,7 @@ async def test_daily_sent_only_at_chosen_time(sm):
     chat, text = out.messages[0]
     assert chat == 100
     assert "наличный" in text and "безналичный" in text and "Золото" in text
+    assert "Монобанк" in text and "НБУ" in text and "JPY" not in text  # в сводке только основные валюты
 
 
 async def test_alert_fires_once_and_resets_baseline(sm):
@@ -66,10 +71,10 @@ async def test_alert_fires_once_and_resets_baseline(sm):
         await repo.upsert_alert(s, 1, "cash", "USD", Decimal("1"), Decimal("42.00"))
     p, out = FakeProvider(), Outbox()
 
-    p.sale[RateKind.CASH]["USD"] = Decimal("42.30")  # +0.71% — меньше порога
+    p.sale[Source.PRIVAT_CASH]["USD"] = Decimal("42.30")  # +0.71% — меньше порога
     assert await notifications.check_alerts(sm, p, out) == 0
 
-    p.sale[RateKind.CASH]["USD"] = Decimal("42.50")  # +1.19%
+    p.sale[Source.PRIVAT_CASH]["USD"] = Decimal("42.50")  # +1.19%
     assert await notifications.check_alerts(sm, p, out) == 1
     assert "USD" in out.messages[0][1] and "42.50" in out.messages[0][1]
 
@@ -79,7 +84,7 @@ async def test_alert_fires_once_and_resets_baseline(sm):
         (alert,) = await repo.list_alerts(s, 1)
         assert alert.baseline == Decimal("42.50")
 
-    p.sale[RateKind.CASH]["USD"] = Decimal("42.00")  # -1.18% — падение тоже считается
+    p.sale[Source.PRIVAT_CASH]["USD"] = Decimal("42.00")  # -1.18% — падение тоже считается
     assert await notifications.check_alerts(sm, p, out) == 1
     assert "📉" in out.messages[1][1]
 
@@ -98,10 +103,21 @@ async def test_alert_upsert_and_delete(sm):
 
 
 def test_callback_data_fits_telegram_limit():
-    kbs = [main_menu(), settings_menu(), daily_menu(), alerts_menu([(10**9, "x")]),
-           alert_ccy_menu(RateKind.CASHLESS, ["USD", "EUR", "PLN", "GBP"]),
-           alert_threshold_menu(RateKind.CASHLESS, "USD")]
+    kbs = [main_menu(), settings_menu(), daily_menu(), alerts_menu([(10**9, "x")]), alert_kind_menu(),
+           *(rates_menu(s) for s in Source),
+           alert_ccy_menu(Source.PRIVAT_CASHLESS, ["USD", "EUR", "PLN", "GBP"]),
+           alert_threshold_menu(Source.PRIVAT_CASHLESS, "USD")]
     for kb in kbs:
         for row in kb.inline_keyboard:
             for btn in row:
                 assert len(btn.callback_data.encode()) <= 64, btn.callback_data
+
+
+async def test_alert_for_nbu_and_mono(sm):
+    async with sm() as s:
+        await repo.upsert_user(s, 1, 100, "a")
+        await repo.upsert_alert(s, 1, "nbu", "USD", Decimal("1"), Decimal("41.00"))
+        await repo.upsert_alert(s, 1, "mono", "PLN", Decimal("5"), Decimal("11.50"))
+    out = Outbox()
+    assert await notifications.check_alerts(sm, FakeProvider(), out) == 1
+    assert "НБУ" in out.messages[0][1] and "курс 41.00 → 41.70" in out.messages[0][1]

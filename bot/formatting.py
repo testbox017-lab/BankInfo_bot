@@ -3,28 +3,45 @@ from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
 from .services.models import CurrencyRate, MetalPrice
-from .services.privat import RateKind
+from .services.sources import Source
 
-FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "PLN": "🇵🇱", "GBP": "🇬🇧", "CHF": "🇨🇭", "CZK": "🇨🇿", "BTC": "₿"}
-KIND_TITLES = {RateKind.CASH: "наличный", RateKind.CASHLESS: "безналичный"}
+FLAGS = {
+    "USD": "🇺🇸", "EUR": "🇪🇺", "PLN": "🇵🇱", "GBP": "🇬🇧", "CHF": "🇨🇭", "CZK": "🇨🇿",
+    "CAD": "🇨🇦", "JPY": "🇯🇵", "CNY": "🇨🇳", "TRY": "🇹🇷", "BTC": "₿",
+}
 
 
 def money(value: Decimal, places: str = "0.01") -> str:
     q = value.quantize(Decimal(places), rounding=ROUND_HALF_UP)
     whole, _, frac = f"{q:f}".partition(".")
-    whole = f"{int(whole):,}".replace(",", " ")
-    return f"{whole}.{frac}" if frac else whole
+    sign = "-" if whole.startswith("-") else ""
+    whole = f"{abs(int(whole)):,}".replace(",", " ")
+    return f"{sign}{whole}.{frac}" if frac else sign + whole
 
 
-def format_rates(rates: list[CurrencyRate], kind: RateKind, now: datetime) -> str:
-    lines = [f"<b>Курсы ПриватБанка ({KIND_TITLES[kind]})</b>", ""]
+def rate_str(value: Decimal) -> str:
+    """Курс: 2 знака, для дешёвых валют (иена) 4."""
+    return money(value, "0.0001" if abs(value) < 1 else "0.01")
+
+
+def rate_line(r: CurrencyRate) -> str:
+    flag = FLAGS.get(r.ccy, "💱")
+    if r.buy == r.sale:
+        return f"{flag} <b>{escape(r.ccy)}</b>: {rate_str(r.sale)} {escape(r.base_ccy)}"
+    return (
+        f"{flag} <b>{escape(r.ccy)}</b>: покупка {rate_str(r.buy)} / продажа {rate_str(r.sale)} {escape(r.base_ccy)}"
+    )
+
+
+def format_rates(rates: list[CurrencyRate], source: Source, now: datetime, only: list[str] | None = None) -> str:
+    lines = [f"<b>Курсы: {source.title}</b>", ""]
+    if only is not None:
+        rates = [r for r in rates if r.ccy in only]
     if not rates:
         lines.append("Банк сейчас не вернул курсы.")
-    for r in rates:
-        flag = FLAGS.get(r.ccy, "💱")
-        lines.append(
-            f"{flag} <b>{escape(r.ccy)}</b>: покупка {money(r.buy)} / продажа {money(r.sale)} {escape(r.base_ccy)}"
-        )
+    lines += [rate_line(r) for r in rates]
+    if source is Source.MONO and any(r.buy == r.sale for r in rates):
+        lines += ["", "<i>Где одно число, это кросс-курс Монобанка.</i>"]
     lines += ["", f"<i>Обновлено {now:%d.%m.%Y %H:%M}</i>"]
     return "\n".join(lines)
 

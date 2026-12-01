@@ -28,7 +28,7 @@ async def main() -> None:
 
     await bot.set_my_commands([
         BotCommand(command="menu", description="Главное меню"),
-        BotCommand(command="rates", description="Курсы валют ПриватБанка"),
+        BotCommand(command="rates", description="Курсы валют: Приват, Монобанк, НБУ"),
         BotCommand(command="metals", description="Цены на металлы НБУ"),
     ])
 
