@@ -137,7 +137,7 @@ async def test_chart_nbu_sends_photo_and_bank_explains_missing_history(env):
     await dp.feed_update(bot, cb(Chart(src="nbu", ccy="USD", days=30, act="new").pack()))
     photo = session.calls[-2]
     assert isinstance(photo, SendPhoto) and photo.photo.data[:4] == b"\x89PNG"
-    assert "USD/UAH" in photo.caption and "месяц" in photo.caption
+    assert "USD (доллар США) к гривне" in photo.caption and "месяц" in photo.caption
     await dp.feed_update(bot, cb(Chart(src="nbu", ccy="USD", days=7).pack()))
     assert isinstance(session.calls[-2], EditMessageMedia)
 

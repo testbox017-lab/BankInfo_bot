@@ -72,7 +72,7 @@ def test_format():
     text = format_rates(privat.parse_rates(PRIVAT_SAMPLE), Source.PRIVAT_CASHLESS, datetime(2026, 12, 1, 14, 0))
     assert "безналичный" in text and "USD" in text and "42.15" in text
     nbu_text = format_rates(nbu.parse_rates(NBU_SAMPLE), Source.NBU, datetime(2026, 12, 1, 14, 0))
-    assert "USD</b>: 41.70 UAH" in nbu_text and "0.2782" in nbu_text and "покупка" not in nbu_text
+    assert "USD</b> (доллар США): 41.70 UAH" in nbu_text and "(японская иена)" in nbu_text and "0.2782" in nbu_text and "покупка" not in nbu_text
     mono_text = format_rates(mono.parse_rates(MONO_SAMPLE), Source.MONO, datetime(2026, 12, 1, 14, 0))
     assert "покупка 41.60 / продажа 42.05" in mono_text and "кросс-курс" in mono_text
     assert "Золото" in format_metals(nbu.parse_metals(NBU_SAMPLE))
