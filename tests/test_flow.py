@@ -72,9 +72,58 @@ async def test_start_registers_user_and_shows_menu(env):
         assert (await repo.get_user(s, 1)).chat_id == 100
 
 
-async def test_stranger_is_ignored(env):
+STRANGER = User(id=2, is_bot=False, first_name="Олег", username="oleg")
+
+
+def cb_from(data, user):
+    m = Message(message_id=5, date=datetime.now(), chat=Chat(id=user.id, type="private"), from_user=user, text="x")
+    return Update(update_id=3, callback_query=CallbackQuery(id="c", from_user=user, chat_instance="i", message=m, data=data))
+
+
+async def test_stranger_requests_access_and_admin_approves(env):
+    from bot.access import Access
     dp, bot, session, sm = env
-    await dp.feed_update(bot, msg("/start", User(id=2, is_bot=False, first_name="X")))
+
+    # чужой не видит курсов, ему предлагают запросить доступ
+    await dp.feed_update(bot, msg("/rates", STRANGER))
+    assert "запросите доступ" in session.calls[-1].text
+    assert "Запросить доступ" in str(session.calls[-1].reply_markup)
+
+    await dp.feed_update(bot, cb_from(Access(action="request").pack(), STRANGER))
+    admin_note = session.calls[-1]
+    assert admin_note.chat_id == 1 and "Олег (@oleg)" in admin_note.text and "<code>2</code>" in admin_note.text
+    await dp.feed_update(bot, cb_from(Access(action="request").pack(), STRANGER))
+    assert "уже отправлен" in session.calls[-1].text  # повторный запрос не спамит админа
+
+    # чужой не может одобрить сам себя
+    calls_before = len(session.calls)
+    await dp.feed_update(bot, cb_from(Access(action="approve", user_id=2).pack(), STRANGER))
+    assert len(session.calls) == calls_before
+    async with sm() as s:
+        assert (await repo.get_access(s, 2)).status == "pending"
+
+    await dp.feed_update(bot, cb(Access(action="approve", user_id=2).pack()))
+    assert session.calls[-1].chat_id == 2 and "открыт" in session.calls[-1].text
+    await dp.feed_update(bot, msg("/rates", STRANGER))
+    assert "ПриватБанк" in session.calls[-1].text
+
+    # админ видит его в списке и может закрыть доступ
+    await dp.feed_update(bot, msg("/users"))
+    assert "Олег" in str(session.calls[-1].reply_markup)
+    await dp.feed_update(bot, cb(Access(action="revoke", user_id=2).pack()))
+    await dp.feed_update(bot, msg("/rates", STRANGER))
+    assert session.calls[-1].text == "Доступ к боту закрыт."
+    async with sm() as s:
+        assert await repo.get_user(s, 2) is None  # рассылки ему больше не уходят
+
+
+async def test_non_admin_cannot_list_users(env):
+    dp, bot, session, sm = env
+    from bot.access import AccessControl
+    from bot.app import build_dispatcher
+    from tests.test_notifications import FakeProvider
+    dp2 = build_dispatcher(FakeProvider(), sm, AccessControl(frozenset({1, 3}), frozenset({3})))
+    await dp2.feed_update(bot, msg("/users"))
     assert session.calls == []
 
 

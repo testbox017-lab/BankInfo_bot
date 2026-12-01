@@ -6,6 +6,7 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import AccessControl
 from ..db import repo
 from ..formatting import ccy_name, rate_str
 from ..keyboards import (
@@ -50,18 +51,18 @@ async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str
     await edit(call, prefix + "<b>Уведомления о курсе</b>\n\n" + body, kb)
 
 
-async def cb_open(call: CallbackQuery, session: AsyncSession) -> None:
-    await edit(call, await _settings_text(session, call.from_user.id), settings_menu())
+async def cb_open(call: CallbackQuery, session: AsyncSession, access: AccessControl) -> None:
+    await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
 
 async def cb_daily(call: CallbackQuery) -> None:
     await edit(call, "Во сколько присылать ежедневную сводку (время киевское)?", daily_menu())
 
 
-async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
+async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession, access: AccessControl) -> None:
     value = None if callback_data.value == "off" else time(int(callback_data.value[:2]), int(callback_data.value[2:]))
     await repo.set_daily_time(session, call.from_user.id, value)
-    await edit(call, await _settings_text(session, call.from_user.id), settings_menu())
+    await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
 
 async def cb_alerts(call: CallbackQuery, session: AsyncSession) -> None:

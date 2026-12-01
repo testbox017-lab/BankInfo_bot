@@ -1,0 +1,195 @@
+"""Кто может пользоваться ботом: ALLOWED_USERS из .env плюс одобренные запросы из БД."""
+import logging
+from html import escape
+from typing import Any, Awaitable, Callable
+
+from aiogram import BaseMiddleware, Bot, F, Router
+from aiogram.filters import Command
+from aiogram.filters.callback_data import CallbackData
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, TelegramObject, User
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from .db import repo
+
+log = logging.getLogger(__name__)
+
+
+class Access(CallbackData, prefix="acc"):
+    action: str  # request | approve | deny | list | revoke
+    user_id: int | None = None
+
+
+class AccessControl:
+    def __init__(self, env_users: frozenset[int], admins: frozenset[int]):
+        self.env_users = env_users
+        # Админы: ADMIN_IDS, а если не заданы, все из ALLOWED_USERS
+        self.admins = admins or env_users
+        self.approved: set[int] = set()
+
+    @property
+    def open_to_all(self) -> bool:
+        return not self.env_users and not self.admins
+
+    async def load(self, sessionmaker: async_sessionmaker) -> None:
+        async with sessionmaker() as s:
+            self.approved = await repo.approved_ids(s)
+
+    def allowed(self, user_id: int) -> bool:
+        return self.open_to_all or user_id in self.env_users or user_id in self.admins or user_id in self.approved
+
+    def is_admin(self, user_id: int) -> bool:
+        return user_id in self.admins
+
+
+def display_name(user: User) -> str:
+    return " ".join(x for x in (user.first_name, user.last_name) if x) or str(user.id)
+
+
+def request_button() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🔑 Запросить доступ", callback_data=Access(action="request"))
+    return kb.as_markup()
+
+
+def decision_buttons(user_id: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="✅ Одобрить", callback_data=Access(action="approve", user_id=user_id))
+    kb.button(text="🚫 Отклонить", callback_data=Access(action="deny", user_id=user_id))
+    kb.adjust(2)
+    return kb.as_markup()
+
+
+class AccessMiddleware(BaseMiddleware):
+    """Пропускает своих; чужим предлагает запросить доступ и обрабатывает сам запрос."""
+
+    def __init__(self, access: AccessControl, sessionmaker: async_sessionmaker):
+        self.access = access
+        self.sessionmaker = sessionmaker
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        user: User | None = data.get("event_from_user")
+        if user is None:
+            return None
+        if self.access.allowed(user.id):
+            return await handler(event, data)
+        await self._stranger(event, user, data["bot"])
+        return None
+
+    async def _stranger(self, event: TelegramObject, user: User, bot: Bot) -> None:
+        async with self.sessionmaker() as s:
+            req = await repo.get_access(s, user.id)
+            if isinstance(event, CallbackQuery) and event.data == Access(action="request").pack():
+                if req and req.status == "pending":
+                    await event.answer("Запрос уже отправлен, ждите ответа.", show_alert=True)
+                    return
+                if req and req.status == "denied":
+                    await event.answer("Администратор отклонил запрос.", show_alert=True)
+                    return
+                await repo.save_access_request(s, user.id, event.message.chat.id, display_name(user), user.username)
+                await event.answer()
+                await event.message.edit_text("Запрос отправлен. Я напишу, когда администратор его одобрит.")
+                await self._notify_admins(bot, user)
+                return
+            if not isinstance(event, Message) or event.chat.type != "private":
+                return
+            if req and req.status == "pending":
+                await event.answer("Запрос на доступ уже отправлен, ждите ответа администратора.")
+            elif req and req.status == "denied":
+                await event.answer("Доступ к боту закрыт.")
+            else:
+                await event.answer(
+                    "Это закрытый бот с курсами валют и ценами на металлы. Чтобы пользоваться им, запросите доступ.",
+                    reply_markup=request_button(),
+                )
+
+    async def _notify_admins(self, bot: Bot, user: User) -> None:
+        username = f" (@{escape(user.username)})" if user.username else ""
+        text = f"🔑 <b>Запрос доступа</b>\n\n{escape(display_name(user))}{username}\nTelegram ID: <code>{user.id}</code>"
+        for admin_id in self.access.admins:
+            try:
+                await bot.send_message(admin_id, text, reply_markup=decision_buttons(user.id))
+            except Exception:
+                log.exception("Не удалось уведомить админа %s о запросе доступа", admin_id)
+
+
+# --- Действия администратора ---
+
+def users_screen(users, env_users: frozenset[int]) -> tuple[str, InlineKeyboardMarkup]:
+    lines = ["<b>Пользователи бота</b>", ""]
+    if env_users:
+        lines.append("Из ALLOWED_USERS в .env: " + ", ".join(f"<code>{u}</code>" for u in sorted(env_users)))
+    if users:
+        lines += ["", "Одобрены через запрос (нажмите, чтобы закрыть доступ):"]
+    else:
+        lines += ["", "Одобренных через запрос пока нет."]
+    kb = InlineKeyboardBuilder()
+    for u in users:
+        label = u.name + (f" @{u.username}" if u.username else "")
+        kb.button(text=f"❌ {label}"[:60], callback_data=Access(action="revoke", user_id=u.user_id))
+    kb.adjust(1)
+    return "\n".join(lines), kb.as_markup()
+
+
+async def cmd_users(message: Message, session: AsyncSession, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    text, kb = users_screen(await repo.approved_users(session), access.env_users)
+    await message.answer(text, reply_markup=kb)
+
+
+async def cb_admin(
+    call: CallbackQuery, callback_data: Access, session: AsyncSession, access: AccessControl, bot: Bot
+) -> None:
+    if not access.is_admin(call.from_user.id):
+        await call.answer()
+        return
+    action, uid = callback_data.action, callback_data.user_id
+    if action == "list":
+        text, kb = users_screen(await repo.approved_users(session), access.env_users)
+        await call.message.edit_text(text, reply_markup=kb)
+        await call.answer()
+        return
+    if uid is None:
+        await call.answer()
+        return
+    if action == "revoke":
+        await repo.set_access_status(session, uid, "denied")
+        access.approved.discard(uid)
+        text, kb = users_screen(await repo.approved_users(session), access.env_users)
+        await call.message.edit_text("Доступ закрыт.\n\n" + text, reply_markup=kb)
+        await call.answer()
+        return
+
+    req = await repo.get_access(session, uid)
+    if req is None:
+        await call.answer("Запрос не найден.", show_alert=True)
+        return
+    who = escape(req.name) + (f" (@{escape(req.username)})" if req.username else "")
+    if action == "approve":
+        await repo.set_access_status(session, uid, "approved")
+        access.approved.add(uid)
+        await call.message.edit_text(f"✅ Доступ открыт: {who}, ID <code>{uid}</code>")
+        note = "✅ Доступ к боту открыт! Нажмите /start."
+    else:
+        await repo.set_access_status(session, uid, "denied")
+        access.approved.discard(uid)
+        await call.message.edit_text(f"🚫 Запрос отклонён: {who}, ID <code>{uid}</code>")
+        note = "Администратор отклонил запрос на доступ."
+    await call.answer()
+    try:
+        await bot.send_message(req.chat_id, note)
+    except Exception:
+        log.exception("Не удалось сообщить пользователю %s о решении", uid)
+
+
+def get_router() -> Router:
+    router = Router()
+    router.message.register(cmd_users, Command("users"))
+    router.callback_query.register(cb_admin, Access.filter(F.action.in_({"approve", "deny", "list", "revoke"})))
+    return router

@@ -8,6 +8,7 @@ from aiogram.types import BotCommand
 
 from .config import load_config
 from .db.engine import create_tables, make_engine, make_sessionmaker
+from .access import AccessControl
 from .app import build_dispatcher
 from .notifications import scheduler
 from .services.provider import DataProvider
@@ -24,7 +25,9 @@ async def main() -> None:
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     provider = DataProvider(config.cache_ttl)
 
-    dp = build_dispatcher(provider, sessionmaker, config.allowed_users)
+    access = AccessControl(config.allowed_users, config.admin_ids)
+    await access.load(sessionmaker)
+    dp = build_dispatcher(provider, sessionmaker, access)
 
     await bot.set_my_commands([
         BotCommand(command="menu", description="Главное меню"),

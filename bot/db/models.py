@@ -50,3 +50,16 @@ class RateSnapshot(Base):
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     buy: Mapped[Decimal] = mapped_column(Numeric(14, 5))
     sale: Mapped[Decimal] = mapped_column(Numeric(14, 5))
+
+
+class AccessRequest(Base):
+    """Доступ к боту, выданный через запрос (дополнительно к ALLOWED_USERS из .env)."""
+
+    __tablename__ = "access_requests"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # Telegram user id
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    name: Mapped[str] = mapped_column(String(128))
+    username: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))  # pending | approved | denied
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
