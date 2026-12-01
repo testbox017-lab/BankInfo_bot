@@ -31,6 +31,7 @@ async def main() -> None:
         BotCommand(command="rates", description="Курсы валют: Приват, Монобанк, НБУ"),
         BotCommand(command="metals", description="Цены на металлы НБУ"),
         BotCommand(command="convert", description="Конвертер валют"),
+        BotCommand(command="chart", description="График курса"),
     ])
 
     async def send(chat_id: int, text: str) -> None:

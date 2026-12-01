@@ -1,7 +1,7 @@
 """Ежедневная рассылка и уведомления о смене курса."""
 import asyncio
 import logging
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from typing import Awaitable, Callable
 from zoneinfo import ZoneInfo
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .db import repo
 from .db.models import Alert
+from .history import HistoryRecorder
 from .formatting import format_metals, format_rates, money, rate_str
 from .services.sources import Source
 from .services.provider import DataProvider
@@ -106,6 +107,7 @@ async def scheduler(
 ) -> None:
     """Тикает раз в минуту: рассылка по расписанию и проверка порогов."""
     last_minute: datetime | None = None
+    recorder = HistoryRecorder()
     while True:
         now = datetime.now(KYIV).replace(second=0, microsecond=0)
         if now != last_minute:
@@ -115,6 +117,7 @@ async def scheduler(
                 minutes = now.hour * 60 + now.minute
                 if minutes % alert_every_minutes == 0:
                     await check_alerts(sessionmaker, provider, send)
+                    await recorder.record(sessionmaker, provider, now.astimezone(timezone.utc))
             except Exception:
                 log.exception("Ошибка в планировщике")
         await asyncio.sleep(60 - datetime.now(KYIV).second + 0.5)

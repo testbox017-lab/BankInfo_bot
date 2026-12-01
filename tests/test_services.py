@@ -158,3 +158,25 @@ def test_parse_amount():
     assert parse_amount("2500") == Decimal("2500")
     for bad in ("", "abc", "0", "-5", "NaN", "inf", "1e20"):
         assert parse_amount(bad) is None, bad
+
+
+
+def test_parse_nbu_history():
+    payload = [
+        {"exchangedate": "02.12.2026", "cc": "JPY", "rate": 27.8, "units": 100, "rate_per_unit": 0.278},
+        {"exchangedate": "01.12.2026", "cc": "JPY", "rate": 27.5, "units": 100},
+    ]
+    assert nbu.parse_history(payload) == [(date(2026, 12, 1), Decimal("0.275")), (date(2026, 12, 2), Decimal("0.278"))]
+
+
+def test_render_chart_png():
+    from datetime import timedelta, timezone
+    from zoneinfo import ZoneInfo
+    from bot.charts import render
+    from bot.history import ChartData, Series
+    end = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    xs = [end - timedelta(days=30 - i) for i in range(31)]
+    data = ChartData([Series("Продажа", xs, [42 + i / 30 for i in range(31)]),
+                      Series("Покупка", xs, [41.5 + i / 30 for i in range(31)])], xs[0], end)
+    png = render(data, "USD/UAH · Монобанк · месяц", ZoneInfo("Europe/Kyiv"))
+    assert png[:4] == b"\x89PNG" and len(png) > 10_000

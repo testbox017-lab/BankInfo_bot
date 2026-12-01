@@ -18,6 +18,13 @@ class Conv(CallbackData, prefix="cv"):
     amount: str | None = None
 
 
+class Chart(CallbackData, prefix="ch"):
+    src: str   # значение Source
+    ccy: str
+    days: int
+    act: str = "edit"  # new: прислать новое сообщение с графиком, edit: перерисовать, close: удалить
+
+
 class Settings(CallbackData, prefix="set"):
     action: str
     value: str | None = None
@@ -51,9 +58,10 @@ def rates_menu(source: Source) -> InlineKeyboardMarkup:
             mark = "✅ " if k is source else ""
             kb.button(text=mark + title, callback_data=Nav(screen="rates", kind=k.value))
         sizes.append(2)
+    kb.button(text="📈 График", callback_data=Chart(src=source.value, ccy="USD", days=30, act="new"))
     kb.button(text="🔄 Обновить", callback_data=Nav(screen="rates", kind=source.value))
     kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
-    sizes.append(2)
+    sizes += [1, 2]
     kb.adjust(*sizes)
     return kb.as_markup()
 
@@ -148,6 +156,23 @@ def converter_menu(source: Source, ccy: str, direction: str, currencies: list[st
         kb.button(text=a, callback_data=Conv(src=source.value, ccy=ccy, dir=direction, amount=a))
     sizes.append(len(CONV_AMOUNTS))
     kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
+    sizes.append(1)
+    kb.adjust(*sizes)
+    return kb.as_markup()
+
+
+PERIOD_TITLES = {7: "Неделя", 30: "Месяц", 90: "3 месяца", 365: "Год"}
+
+
+def chart_menu(source: Source, ccy: str, days: int, currencies: list[str]) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for d, title in PERIOD_TITLES.items():
+        kb.button(text=("✅ " if d == days else "") + title, callback_data=Chart(src=source.value, ccy=ccy, days=d))
+    sizes = [len(PERIOD_TITLES)]
+    for c in currencies:
+        kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Chart(src=source.value, ccy=c, days=days))
+    sizes += [5] * (len(currencies) // 5) + ([len(currencies) % 5] if len(currencies) % 5 else [])
+    kb.button(text="✖️ Закрыть", callback_data=Chart(src=source.value, ccy=ccy, days=days, act="close"))
     sizes.append(1)
     kb.adjust(*sizes)
     return kb.as_markup()

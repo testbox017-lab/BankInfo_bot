@@ -1,11 +1,11 @@
-from datetime import time
+from datetime import datetime, time
 from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from .models import Alert, User
+from .models import Alert, RateSnapshot, User
 
 
 async def upsert_user(s: AsyncSession, user_id: int, chat_id: int, username: str | None) -> User:
@@ -64,3 +64,28 @@ async def delete_alert(s: AsyncSession, user_id: int, alert_id: int) -> None:
 async def all_alerts(s: AsyncSession) -> list[Alert]:
     res = await s.scalars(select(Alert).options(selectinload(Alert.user)))
     return list(res)
+
+
+async def add_snapshots(s: AsyncSession, rows: list[RateSnapshot]) -> None:
+    s.add_all(rows)
+    await s.commit()
+
+
+async def history(s: AsyncSession, source: str, ccy: str, since: datetime) -> list[RateSnapshot]:
+    """Точки за период плюс последняя точка до его начала, чтобы линия начиналась с левого края."""
+    before = await s.scalar(
+        select(RateSnapshot)
+        .where(RateSnapshot.source == source, RateSnapshot.ccy == ccy, RateSnapshot.ts < since)
+        .order_by(RateSnapshot.ts.desc())
+        .limit(1)
+    )
+    res = await s.scalars(
+        select(RateSnapshot)
+        .where(RateSnapshot.source == source, RateSnapshot.ccy == ccy, RateSnapshot.ts >= since)
+        .order_by(RateSnapshot.ts)
+    )
+    return ([before] if before else []) + list(res)
+
+
+async def first_snapshot_time(s: AsyncSession, source: str) -> datetime | None:
+    return await s.scalar(select(func.min(RateSnapshot.ts)).where(RateSnapshot.source == source))

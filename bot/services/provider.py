@@ -1,3 +1,6 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
 import aiohttp
 
 from . import mono, nbu, privat
@@ -34,6 +37,13 @@ class DataProvider:
         cash = source is Source.PRIVAT_CASH
         return await self._cache.get_or_fetch(
             f"privat:{source.value}", lambda: privat.fetch_rates(session, cash)
+        )
+
+    async def nbu_history(self, ccy: str, days: int, today: date) -> list[tuple[date, Decimal]]:
+        session = await self._get_session()
+        start = today - timedelta(days=days)
+        return await self._cache.get_or_fetch(
+            f"nbu:hist:{ccy}:{days}", lambda: nbu.fetch_history(session, ccy, start, today), ttl=3600
         )
 
     async def metals(self) -> list[MetalPrice]:
