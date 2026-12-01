@@ -1,7 +1,7 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, Numeric, String, Time, UniqueConstraint, func
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Time, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -17,6 +17,8 @@ class User(Base):
     username: Mapped[str | None] = mapped_column(String(64))
     # Время ежедневной рассылки по Киеву; None = рассылка выключена
     daily_time: Mapped[time | None] = mapped_column(Time)
+    # Дата (по Киеву) последней отправленной сводки: по ней досылаем пропущенную после перезапуска
+    last_daily_sent: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     alerts: Mapped[list["Alert"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -30,7 +32,7 @@ class Alert(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    kind: Mapped[str] = mapped_column(String(16))  # cash | cashless
+    kind: Mapped[str] = mapped_column(String(16))  # значение Source: cash | cashless | mono | nbu
     ccy: Mapped[str] = mapped_column(String(8))
     threshold_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2))
     baseline: Mapped[Decimal] = mapped_column(Numeric(14, 5))
