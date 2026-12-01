@@ -1,0 +1,191 @@
+"""Мониторинг: уведомления админу, обработчик ошибок, проверка источников, планировщик, /status."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+from aiogram import Bot, Router
+from aiogram.filters import Command
+from aiogram.methods import AnswerCallbackQuery, SendMessage
+
+from bot import monitoring, notifications
+from bot.access import AccessControl
+from bot.app import build_dispatcher
+from bot.handlers.status import status_text
+from bot.history import HistoryRecorder
+from bot.monitoring import AdminNotifier, Health, check_sources
+from bot.services.cache import TTLCache
+from bot.services.sources import Source
+from tests.test_flow import RecordingSession, cb, msg
+from tests.test_notifications import FakeProvider, Outbox, sm  # noqa: F401  (фикстура sm)
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+class FreshProvider(FakeProvider):
+    """Источник считается живым, пока ok_at свежий."""
+
+    def __init__(self, ok_at):
+        super().__init__()
+        self.ok_at = dict(ok_at)
+
+    def freshness(self, source):
+        return self.ok_at.get(source)
+
+
+async def test_notifier_throttles_same_key():
+    out, clock = Outbox(), Clock()
+    n = AdminNotifier(frozenset({1, 2}), out, clock)
+    assert await n.notify("k", "раз")
+    assert not await n.notify("k", "два")          # повтор сразу же не шлём
+    assert await n.notify("other", "другое")        # другой ключ шлём
+    clock.t += 31 * 60
+    assert await n.notify("k", "три")               # через 30 минут снова можно
+    assert sorted(out.messages) == sorted([(1, "раз"), (2, "раз"), (1, "другое"), (2, "другое"), (1, "три"), (2, "три")])
+
+
+async def test_unhandled_error_answers_user_and_notifies_admin(sm):  # noqa: F811
+    out = Outbox()
+    notifier = AdminNotifier(frozenset({1}), out)
+    dp = build_dispatcher(FakeProvider(), sm, AccessControl(frozenset({1}), frozenset()), notifier)
+    boom = Router()
+
+    async def explode(message):
+        raise ValueError("сломалось")
+
+    boom.message.register(explode, Command("boom"))
+    dp.include_router(boom)
+    session = RecordingSession()
+    bot = Bot("42:TEST", session=session)
+
+    await dp.feed_update(bot, msg("/boom"))
+    assert isinstance(session.calls[-1], SendMessage) and "попробуйте чуть позже" in session.calls[-1].text
+    assert len(out.messages) == 1 and "ValueError: сломалось" in out.messages[0][1]
+
+    # ошибка в кнопке: callback получает ответ, «часики» не висят
+    dp2 = build_dispatcher(FakeProvider(), sm, frozenset({1}), notifier)
+    bad = Router()
+
+    async def explode_cb(call):
+        raise RuntimeError("x")
+
+    bad.callback_query.register(explode_cb)
+    dp2.include_router(bad)
+    await dp2.feed_update(bot, cb("whatever"))
+    assert isinstance(session.calls[-1], AnswerCallbackQuery) and session.calls[-1].show_alert
+
+
+async def test_check_sources_reports_outage_and_recovery():
+    out = Outbox()
+    notifier = AdminNotifier(frozenset({1}), out)
+    health = Health()
+    fresh = {s: NOW - timedelta(minutes=5) for s in Source}
+    fresh[Source.MONO] = NOW - timedelta(hours=2)
+    provider = FreshProvider(fresh)
+
+    await check_sources(provider, health, notifier, NOW)
+    assert health.down == {Source.MONO}
+    assert len(out.messages) == 1 and "Монобанк" in out.messages[0][1] and "не отвечает" in out.messages[0][1]
+
+    await check_sources(provider, health, notifier, NOW + timedelta(minutes=10))
+    assert len(out.messages) == 1  # о том же сбое повторно не пишем
+
+    provider.ok_at[Source.MONO] = NOW + timedelta(minutes=19)
+    await check_sources(provider, health, notifier, NOW + timedelta(minutes=20))
+    assert health.down == set() and "снова отвечает" in out.messages[-1][1]
+
+
+async def test_tick_runs_other_steps_when_one_fails(sm, monkeypatch):  # noqa: F811
+    calls = []
+
+    async def broken_daily(*a):
+        calls.append("daily")
+        raise RuntimeError("db down")
+
+    async def alerts(*a):
+        calls.append("alerts")
+        return 0
+
+    monkeypatch.setattr(notifications, "send_daily", broken_daily)
+    monkeypatch.setattr(notifications, "check_alerts", alerts)
+    out = Outbox()
+    notifier = AdminNotifier(frozenset({1}), out)
+    kyiv_now = datetime(2026, 12, 1, 9, 10, tzinfo=notifications.KYIV)
+    await notifications.tick(sm, FakeProvider(), out, 10, kyiv_now, HistoryRecorder(), Health(), notifier)
+    assert calls == ["daily", "alerts"]
+    assert any("рассылка" in text for _, text in out.messages)
+
+
+async def test_supervise_restarts_crashed_task():
+    runs = []
+    out = Outbox()
+
+    async def flaky():
+        runs.append(1)
+        if len(runs) == 1:
+            raise RuntimeError("упал")
+        await asyncio.sleep(3600)
+
+    task = asyncio.create_task(notifications.supervise("тест", flaky, AdminNotifier(frozenset({1}), out), retry_delay=0))
+    for _ in range(50):
+        await asyncio.sleep(0)
+        if len(runs) == 2:
+            break
+    task.cancel()
+    assert len(runs) == 2 and "перезапущена" in out.messages[0][1]
+
+
+def test_heartbeat_touches_file(tmp_path, monkeypatch):
+    hb = tmp_path / "hb"
+    monkeypatch.setattr(monitoring, "HEARTBEAT_FILE", hb)
+    h = Health()
+    h.beat(NOW)
+    assert hb.exists() and h.last_tick == NOW
+
+
+async def test_cache_remembers_last_successful_fetch_time():
+    clock, wall = Clock(), Clock()
+    cache = TTLCache(10, clock=clock, wall=wall)
+    assert cache.fetched_at("k") is None
+    wall.t = 1000
+    await cache.get_or_fetch("k", lambda: asyncio.sleep(0, "v"))
+    clock.t, wall.t = 20, 2000
+
+    async def fail():
+        raise RuntimeError
+
+    assert await cache.get_or_fetch("k", fail) == "v"
+    assert cache.fetched_at("k") == 1000  # ошибка не сдвигает время успешного ответа
+
+
+async def test_status_text(sm, tmp_path, monkeypatch):  # noqa: F811
+    from bot.handlers import status
+    (tmp_path / "version").write_text("abc123 от 01.12.2026 15:00: Мониторинг")
+    (tmp_path / "backup-status").write_text("01.12.2026 05:30 OK, 12 КБ")
+    monkeypatch.setattr(status, "RUN_DIR", tmp_path)
+    health = Health(started_at=NOW - timedelta(hours=3), last_tick=NOW - timedelta(seconds=30))
+    health.down.add(Source.MONO)
+    provider = FreshProvider({Source.PRIVAT_CASH: NOW - timedelta(minutes=4), Source.MONO: NOW - timedelta(hours=2)})
+    async with sm() as s:
+        text = await status_text(provider, health, s, NOW)
+    assert "abc123" in text and "3 ч 0 мин назад" in text and "только что" in text
+    assert "⚠️ Монобанк: 2 ч 0 мин назад" in text and "✅ ПриватБанк, наличный: 4 мин назад" in text
+    assert "НБУ, официальный: ещё не запрашивали" in text
+    assert "05:30 OK" in text and "Пользователей: 0" in text
+
+
+async def test_status_only_for_admins(sm):  # noqa: F811
+    session = RecordingSession()
+    bot = Bot("42:TEST", session=session)
+    dp = build_dispatcher(FakeProvider(), sm, AccessControl(frozenset({1, 3}), frozenset({3})))
+    await dp.feed_update(bot, msg("/status"))  # пользователь 1 не админ
+    assert session.calls == []
+    dp = build_dispatcher(FakeProvider(), sm, AccessControl(frozenset({1}), frozenset({1})))
+    await dp.feed_update(bot, msg("/status"))
+    assert "Состояние бота" in session.calls[-1].text

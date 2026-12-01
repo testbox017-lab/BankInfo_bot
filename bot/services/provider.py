@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import aiohttp
@@ -22,9 +22,22 @@ class DataProvider:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
         return self._session
 
+    @staticmethod
+    def _key(source: Source) -> str:
+        if source is Source.NBU:
+            return "nbu:all"
+        if source is Source.MONO:
+            return "mono"
+        return f"privat:{source.value}"
+
+    def freshness(self, source: Source) -> datetime | None:
+        """Когда данные источника последний раз успешно пришли от API."""
+        ts = self._cache.fetched_at(self._key(source))
+        return datetime.fromtimestamp(ts, timezone.utc) if ts is not None else None
+
     async def _nbu_payload(self) -> list[dict]:
         session = await self._get_session()
-        return await self._cache.get_or_fetch("nbu:all", lambda: nbu.fetch_all(session))
+        return await self._cache.get_or_fetch(self._key(Source.NBU), lambda: nbu.fetch_all(session))
 
     async def rates(self, source: Source) -> list[CurrencyRate]:
         session = await self._get_session()
@@ -32,11 +45,11 @@ class DataProvider:
             return nbu.parse_rates(await self._nbu_payload())
         if source is Source.MONO:
             return await self._cache.get_or_fetch(
-                "mono", lambda: mono.fetch_rates(session), ttl=max(self._ttl, mono.MIN_TTL)
+                self._key(source), lambda: mono.fetch_rates(session), ttl=max(self._ttl, mono.MIN_TTL)
             )
         cash = source is Source.PRIVAT_CASH
         return await self._cache.get_or_fetch(
-            f"privat:{source.value}", lambda: privat.fetch_rates(session, cash)
+            self._key(source), lambda: privat.fetch_rates(session, cash)
         )
 
     async def nbu_history(self, ccy: str, days: int, today: date) -> list[tuple[date, Decimal]]:

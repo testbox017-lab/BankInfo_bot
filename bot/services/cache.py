@@ -13,11 +13,17 @@ class TTLCache:
     иногда отвечают ошибкой, и лучше показать курс пятиминутной давности, чем ничего.
     """
 
-    def __init__(self, ttl: float, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, ttl: float, clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time):
         self._ttl = ttl
         self._clock = clock
+        self._wall = wall
         self._data: dict[str, tuple[float, Any]] = {}
+        self._fetched_wall: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+
+    def fetched_at(self, key: str) -> float | None:
+        """Когда (unix time) значение по ключу последний раз успешно получено; None, если ни разу."""
+        return self._fetched_wall.get(key)
 
     async def get_or_fetch(self, key: str, fetch: Callable[[], Awaitable[Any]], ttl: float | None = None) -> Any:
         ttl = self._ttl if ttl is None else ttl
@@ -34,4 +40,5 @@ class TTLCache:
                 log.warning("Не удалось обновить %s, отдаю прошлое значение", key, exc_info=True)
                 return hit[1]
             self._data[key] = (self._clock(), value)
+            self._fetched_wall[key] = self._wall()
             return value

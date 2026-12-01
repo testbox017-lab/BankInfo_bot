@@ -3,6 +3,7 @@ import asyncio
 import logging
 from datetime import datetime, time, timezone
 from decimal import Decimal
+from html import escape
 from typing import Awaitable, Callable
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from .db import repo
 from .db.models import Alert
 from .history import HistoryRecorder
+from .monitoring import AdminNotifier, Health, check_sources
 from .formatting import ccy_name, format_metals, format_rates, money, rate_str
 from .services.sources import Source
 from .services.provider import DataProvider
@@ -102,22 +104,71 @@ async def _safe_send(send: Send, chat_id: int, text: str) -> None:
         log.exception("Не удалось отправить сообщение в чат %s", chat_id)
 
 
-async def scheduler(
-    sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, alert_every_minutes: int
+async def tick(
+    sessionmaker: async_sessionmaker,
+    provider: DataProvider,
+    send: Send,
+    alert_every_minutes: int,
+    now: datetime,
+    recorder: HistoryRecorder,
+    health: Health | None = None,
+    notifier: AdminNotifier | None = None,
 ) -> None:
-    """Тикает раз в минуту: рассылка по расписанию и проверка порогов."""
+    """Один тик планировщика (now по Киеву, с точностью до минуты). Шаги независимы: сбой одного не мешает другим."""
+    steps: list[tuple[str, Callable[[], Awaitable[object]]]] = [
+        ("рассылка", lambda: send_daily(sessionmaker, provider, send, now)),
+    ]
+    if (now.hour * 60 + now.minute) % alert_every_minutes == 0:
+        utc_now = now.astimezone(timezone.utc)
+        steps += [
+            ("уведомления", lambda: check_alerts(sessionmaker, provider, send)),
+            ("история", lambda: recorder.record(sessionmaker, provider, utc_now)),
+        ]
+        if health and notifier:
+            steps.append(("источники", lambda: check_sources(provider, health, notifier, utc_now)))
+    for name, step in steps:
+        try:
+            await step()
+        except Exception as e:
+            log.exception("Планировщик: ошибка на шаге «%s»", name)
+            if notifier:
+                await notifier.notify(f"scheduler:{name}", f"🛑 Планировщик, шаг «{name}»: <code>{escape(type(e).__name__)}</code>. Подробности в логах.")
+
+
+async def scheduler(
+    sessionmaker: async_sessionmaker,
+    provider: DataProvider,
+    send: Send,
+    alert_every_minutes: int,
+    health: Health | None = None,
+    notifier: AdminNotifier | None = None,
+) -> None:
+    """Тикает раз в минуту: рассылка по расписанию, проверка порогов, история, пульс."""
     last_minute: datetime | None = None
     recorder = HistoryRecorder()
     while True:
         now = datetime.now(KYIV).replace(second=0, microsecond=0)
         if now != last_minute:
             last_minute = now
-            try:
-                await send_daily(sessionmaker, provider, send, now)
-                minutes = now.hour * 60 + now.minute
-                if minutes % alert_every_minutes == 0:
-                    await check_alerts(sessionmaker, provider, send)
-                    await recorder.record(sessionmaker, provider, now.astimezone(timezone.utc))
-            except Exception:
-                log.exception("Ошибка в планировщике")
+            if health:
+                health.beat(now)
+            await tick(sessionmaker, provider, send, alert_every_minutes, now, recorder, health, notifier)
+            if health:
+                await health.ping()
         await asyncio.sleep(60 - datetime.now(KYIV).second + 0.5)
+
+
+async def supervise(name: str, factory: Callable[[], Awaitable[None]], notifier: AdminNotifier | None = None,
+                    retry_delay: float = 10) -> None:
+    """Перезапускает фоновую задачу, если она упала, и сообщает об этом админу."""
+    while True:
+        try:
+            await factory()
+            log.warning("Задача «%s» завершилась, перезапускаю", name)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.exception("Задача «%s» упала, перезапуск через %s с", name, retry_delay)
+            if notifier:
+                await notifier.notify(f"task:{name}", f"🛑 Фоновая задача «{name}» упала (<code>{escape(type(e).__name__)}</code>) и перезапущена.")
+        await asyncio.sleep(retry_delay)
