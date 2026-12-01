@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
@@ -50,7 +50,28 @@ def _name(ccy: str) -> str:
     return escape(CURRENCY_NAMES.get(ccy, "валюта"))
 
 
-def format_rates(rates: list[CurrencyRate], source: Source, now: datetime, only: list[str] | None = None) -> str:
+# Данные старше этого считаем устаревшими: обычно кэш обновляется раз в 5 минут
+STALE_AFTER = timedelta(minutes=15)
+
+
+def freshness_line(now: datetime, fetched_at: datetime | None) -> str:
+    """«Обновлено 14:20» или предупреждение, что банк не отвечает и данные старые."""
+    if fetched_at is None:
+        return f"<i>Обновлено {now:%d.%m.%Y %H:%M}</i>"
+    local = fetched_at.astimezone(now.tzinfo)
+    if now - fetched_at > STALE_AFTER:
+        when = f"{local:%H:%M}" if local.date() == now.date() else f"{local:%d.%m.%Y %H:%M}"
+        return f"⚠️ <i>Источник сейчас не отвечает, показаны данные на {when}</i>"
+    return f"<i>Обновлено {local:%d.%m.%Y %H:%M}</i>"
+
+
+def format_rates(
+    rates: list[CurrencyRate],
+    source: Source,
+    now: datetime,
+    only: list[str] | None = None,
+    fetched_at: datetime | None = None,
+) -> str:
     lines = [f"<b>Курсы: {source.title}</b>", ""]
     if only is not None:
         rates = [r for r in rates if r.ccy in only]
@@ -59,11 +80,11 @@ def format_rates(rates: list[CurrencyRate], source: Source, now: datetime, only:
     lines += [rate_line(r) for r in rates]
     if source is Source.MONO and any(r.buy == r.sale for r in rates):
         lines += ["", "<i>Где одно число, это кросс-курс Монобанка.</i>"]
-    lines += ["", f"<i>Обновлено {now:%d.%m.%Y %H:%M}</i>"]
+    lines += ["", freshness_line(now, fetched_at)]
     return "\n".join(lines)
 
 
-def format_metals(metals: list[MetalPrice]) -> str:
+def format_metals(metals: list[MetalPrice], now: datetime | None = None, fetched_at: datetime | None = None) -> str:
     lines = ["<b>Банковские металлы, курс НБУ</b>", ""]
     if not metals:
         lines.append("НБУ сейчас не вернул цены на металлы.")
@@ -73,4 +94,6 @@ def format_metals(metals: list[MetalPrice]) -> str:
         )
     if metals:
         lines += ["", f"<i>Курс на {metals[0].date:%d.%m.%Y}</i>"]
+        if now and fetched_at and now - fetched_at > STALE_AFTER:
+            lines.append(freshness_line(now, fetched_at))
     return "\n".join(lines)

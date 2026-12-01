@@ -1,11 +1,14 @@
 """Официальные курсы НБУ (валюты и банковские металлы): https://bank.gov.ua/ua/open-data/api-dev"""
+import logging
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import aiohttp
 
 from .models import CurrencyRate, MetalPrice
 from .sources import POPULAR
+
+log = logging.getLogger(__name__)
 
 URL = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange"
 
@@ -20,16 +23,20 @@ METALS = {
 
 def parse_metals(payload: list[dict]) -> list[MetalPrice]:
     by_code = {item["cc"]: item for item in payload if item.get("cc") in METALS}
-    return [
-        MetalPrice(
-            code=code,
-            name=name,
-            uah_per_ounce=Decimal(str(by_code[code]["rate"])),
-            date=datetime.strptime(by_code[code]["exchangedate"], "%d.%m.%Y").date(),
-        )
-        for code, name in METALS.items()
-        if code in by_code
-    ]
+    metals = []
+    for code, name in METALS.items():
+        if code not in by_code:
+            continue
+        try:
+            metals.append(MetalPrice(
+                code=code,
+                name=name,
+                uah_per_ounce=Decimal(str(by_code[code]["rate"])),
+                date=datetime.strptime(by_code[code]["exchangedate"], "%d.%m.%Y").date(),
+            ))
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            log.warning("НБУ: пропускаю непонятную строку %r", by_code[code])
+    return metals
 
 
 def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
@@ -38,7 +45,11 @@ def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
     rates = []
     for code in POPULAR:
         if code in by_code:
-            rate = Decimal(str(by_code[code]["rate"]))
+            try:
+                rate = Decimal(str(by_code[code]["rate"]))
+            except (KeyError, InvalidOperation):
+                log.warning("НБУ: пропускаю непонятную строку %r", by_code[code])
+                continue
             rates.append(CurrencyRate(ccy=code, base_ccy="UAH", buy=rate, sale=rate))
     return rates
 

@@ -19,9 +19,16 @@ MENU_TEXT = "Выберите, что показать:"
 ERROR_TEXT = "Не удалось получить данные, попробуйте чуть позже."
 
 
+def fetched_at(provider: DataProvider, source: Source) -> datetime | None:
+    """Время последнего успешного ответа источника (у тестовых провайдеров его может не быть)."""
+    freshness = getattr(provider, "freshness", None)
+    return freshness(source) if freshness else None
+
+
 async def rates_screen(provider: DataProvider, source: Source) -> tuple[str, InlineKeyboardMarkup]:
     try:
-        text = format_rates(await provider.rates(source), source, datetime.now(KYIV))
+        rates = await provider.rates(source)
+        text = format_rates(rates, source, datetime.now(KYIV), fetched_at=fetched_at(provider, source))
     except Exception:
         log.exception("Ошибка получения курсов: %s", source.value)
         text = ERROR_TEXT
@@ -30,7 +37,8 @@ async def rates_screen(provider: DataProvider, source: Source) -> tuple[str, Inl
 
 async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMarkup]:
     try:
-        text = format_metals(await provider.metals())
+        metals = await provider.metals()
+        text = format_metals(metals, datetime.now(KYIV), fetched_at(provider, Source.NBU))
     except Exception:
         log.exception("Ошибка получения металлов НБУ")
         text = ERROR_TEXT

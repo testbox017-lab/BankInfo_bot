@@ -107,9 +107,36 @@ async def test_cache_returns_stale_value_when_api_fails():
 
     with pytest.raises(RuntimeError):
         await cache.get_or_fetch("k", broken)  # нечего отдать взамен
+    with pytest.raises(RuntimeError):
+        await cache.get_or_fetch("k", ok)  # минуту после ошибки в API не ходим, сразу ошибка
+    now[0] = 61
     assert await cache.get_or_fetch("k", ok) == "old"
     now[0] = 100
     assert await cache.get_or_fetch("k", broken) == "old"
+
+
+async def test_cache_does_not_hammer_api_after_failure():
+    now = [0.0]
+    cache = TTLCache(10, clock=lambda: now[0])
+    calls = 0
+
+    async def flaky():
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise RuntimeError("down")
+        return "v1"
+
+    assert await cache.get_or_fetch("k", flaky) == "v1"
+    now[0] = 11
+    assert await cache.get_or_fetch("k", flaky) == "v1"  # ошибка, отдали старое
+    for t in (12, 30, 70):
+        now[0] = t
+        assert await cache.get_or_fetch("k", flaky) == "v1"
+    assert calls == 2  # между 11 и 71 с в API не ходили
+    now[0] = 72
+    await cache.get_or_fetch("k", flaky)
+    assert calls == 3
 
 
 @pytest.fixture
