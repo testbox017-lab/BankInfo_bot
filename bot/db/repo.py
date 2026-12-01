@@ -129,3 +129,16 @@ async def approved_users(s: AsyncSession) -> list[AccessRequest]:
         select(AccessRequest).where(AccessRequest.status == "approved").order_by(AccessRequest.name)
     )
     return list(res)
+
+
+async def stats(s: AsyncSession) -> dict[str, int]:
+    """Счётчики для /status."""
+    return {
+        "users": await s.scalar(select(func.count()).select_from(User)) or 0,
+        "daily": await s.scalar(select(func.count()).select_from(User).where(User.daily_time.is_not(None))) or 0,
+        "alerts": await s.scalar(select(func.count()).select_from(Alert)) or 0,
+        "history": await s.scalar(select(func.count()).select_from(RateSnapshot)) or 0,
+        "pending": await s.scalar(
+            select(func.count()).select_from(AccessRequest).where(AccessRequest.status == "pending")
+        ) or 0,
+    }

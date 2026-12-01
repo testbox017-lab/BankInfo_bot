@@ -21,7 +21,8 @@ main() {
   tmp="$file.part"
 
   # При сбое на любом шаге: убрать недописанный файл и сообщить healthchecks.io
-  trap 'rm -f "$tmp"; echo "!! Бэкап не удался"; [ -n "$hc" ] && curl -fsS -m 10 --retry 3 "$hc/fail" >/dev/null || true' ERR
+  mkdir -p run
+  trap 'rm -f "$tmp"; echo "!! Бэкап не удался"; echo "$(TZ=Europe/Kyiv date "+%d.%m.%Y %H:%M") НЕ УДАЛСЯ, см. /var/log/bankinfo-backup.log" > run/backup-status; [ -n "$hc" ] && curl -fsS -m 10 --retry 3 "$hc/fail" >/dev/null || true' ERR
 
   echo "==> $(date '+%F %T') pg_dump -> $file"
   docker compose exec -T db pg_dump -U bankinfo -Fc bankinfo > "$tmp"
@@ -31,6 +32,7 @@ main() {
   chmod 600 "$file"
   size="$(stat -c %s "$file")"
   echo "==> Готово, $((size / 1024)) КБ"
+  echo "$(TZ=Europe/Kyiv date '+%d.%m.%Y %H:%M') OK, $((size / 1024)) КБ" > run/backup-status
 
   find "$dir" -name 'bankinfo-*.dump' -mtime +"$keep_days" -delete
   find "$dir" -name '*.part' -delete

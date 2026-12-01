@@ -12,6 +12,8 @@ main() {
   echo "==> git pull"
   git pull --ff-only origin main
   echo "==> Текущая версия: $(git log -1 --format='%h %s')"
+  mkdir -p run
+  git log -1 --format='%h от %cd: %s' --date=format:'%d.%m.%Y %H:%M' > run/version
 
   echo "==> Донастройка сервера (swap, права .env, cron бэкапа)"
   ./scripts/server-setup.sh || echo "!! server-setup не удался, продолжаю деплой"
