@@ -44,6 +44,46 @@ pytest
 TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo_test pytest
 ```
 
-## Дальше по плану
+## Развёртывание на сервере (Ubuntu, Hetzner)
 
-3. Docker и развёртывание на Hetzner.
+Всё запускается в Docker: бот и PostgreSQL в одном `docker-compose.yml`, данные базы лежат в томе `db-data` и переживают перезапуски.
+
+**1. Установить Docker (один раз):**
+
+```bash
+apt update && apt install -y git nano
+curl -fsSL https://get.docker.com | sh
+```
+
+**2. Скачать код и заполнить настройки:**
+
+```bash
+cd ~
+git clone https://github.com/testbox017-lab/BankInfo_bot.git
+cd BankInfo_bot
+cp .env.example .env
+nano .env   # BOT_TOKEN, ALLOWED_USERS, POSTGRES_PASSWORD
+```
+
+`DATABASE_URL` в Docker заполнять не нужно, он собирается из `POSTGRES_PASSWORD`.
+
+**3. Запустить:**
+
+```bash
+docker compose up -d --build
+```
+
+Бот и база запускаются в фоне и сами перезапускаются после сбоя или перезагрузки сервера.
+
+**Полезные команды** (из папки `~/BankInfo_bot`):
+
+| Что | Команда |
+| --- | --- |
+| Статус | `docker compose ps` |
+| Логи бота (выход Ctrl+C) | `docker compose logs -f bot` |
+| Перезапуск после правки .env | `docker compose up -d` |
+| Обновить до свежего кода | `git pull && docker compose up -d --build` |
+| Остановить | `docker compose down` |
+| Бэкап базы | `docker compose exec -T db pg_dump -U bankinfo bankinfo > backup.sql` |
+
+`docker compose down -v` удалит и базу вместе с настройками пользователей, без нужды так не делайте.
