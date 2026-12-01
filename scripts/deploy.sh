@@ -13,6 +13,9 @@ main() {
   git pull --ff-only origin main
   echo "==> Текущая версия: $(git log -1 --format='%h %s')"
 
+  echo "==> Донастройка сервера (swap, права .env, cron бэкапа)"
+  ./scripts/server-setup.sh || echo "!! server-setup не удался, продолжаю деплой"
+
   echo "==> docker compose up -d --build"
   docker compose up -d --build --remove-orphans
 

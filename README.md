@@ -182,9 +182,30 @@ docker compose up -d --build
 | Перезапуск после правки .env | `docker compose up -d` |
 | Обновить до свежего кода вручную | `./scripts/deploy.sh` |
 | Остановить | `docker compose down` |
-| Бэкап базы | `docker compose exec -T db pg_dump -U bankinfo bankinfo > backup.sql` |
+| Бэкап базы прямо сейчас | `./scripts/backup.sh` |
 
 `docker compose down -v` удалит и базу вместе с настройками пользователей, без нужды так не делайте.
+
+## 🗄 Бэкапы
+
+Каждую ночь в 03:30 (по времени сервера) cron запускает `scripts/backup.sh`:
+
+- `pg_dump` базы в `~/backups/bankinfo/bankinfo-ДАТА.dump`, архив сразу проверяется на читаемость;
+- хранятся копии за последние 14 дней (`BACKUP_KEEP_DAYS` в `.env`);
+- по понедельникам копия приходит первому админу в Telegram файлом, без звука (`BACKUP_TELEGRAM=weekly`, можно `daily` или `off`). Так копия есть и вне сервера;
+- если задан `HC_BACKUP_URL` (бесплатный [healthchecks.io](https://healthchecks.io)), сервис напишет вам, когда бэкап не прошёл или не запускался.
+
+Ставить ничего не нужно: cron, swap 1 ГБ и права на `.env` настраивает `scripts/server-setup.sh`, его запускает каждый деплой. Журнал бэкапов: `/var/log/bankinfo-backup.log`.
+
+**Восстановление** (из папки `~/BankInfo_bot`; текущие данные в базе заменятся данными из бэкапа):
+
+```bash
+docker compose stop bot
+docker compose exec -T db pg_restore -U bankinfo -d bankinfo --clean --if-exists < ~/backups/bankinfo/bankinfo-ДАТА.dump
+docker compose start bot
+```
+
+Файл из Telegram сначала скопируйте на сервер, например `scp bankinfo-ДАТА.dump root@IP:~/`.
 
 ## 🔄 Автодеплой из GitHub
 
