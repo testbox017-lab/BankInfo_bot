@@ -191,6 +191,7 @@ docker compose up -d --build
 | Логи бота (выход Ctrl+C) | `docker compose logs -f bot` |
 | Перезапуск после правки .env | `docker compose up -d` |
 | Обновить до свежего кода вручную | `./scripts/deploy.sh` |
+| Вернуть предыдущую версию бота | `./scripts/deploy.sh rollback` |
 | Остановить | `docker compose down` |
 | Бэкап базы прямо сейчас | `./scripts/backup.sh` |
 
@@ -228,7 +229,19 @@ docker compose start bot
 
 ## 🔄 Автодеплой из GitHub
 
-После каждого push (или merge PR) в `main` GitHub Actions прогоняет тесты и, если они зелёные, заходит на сервер по SSH и запускает `scripts/deploy.sh`: `git pull`, `docker compose up -d --build`, проверка, что бот поднялся. Ход выкладки виден во вкладке **Actions** репозитория, шаг `deploy`.
+После каждого push (или merge PR) в `main` GitHub Actions прогоняет тесты, собирает Docker-образ (amd64 и arm64) и публикует его в `ghcr.io/testbox017-lab/bankinfo_bot`, затем заходит на сервер по SSH и запускает `scripts/deploy.sh`:
+
+1. `git pull`, донастройка сервера (swap, cron бэкапа);
+2. текущий образ бота сохраняется как `bankinfo-bot:previous`;
+3. готовый образ скачивается из GHCR; если не вышло, он собирается на сервере;
+4. бот перезапускается, и скрипт ждёт, пока healthcheck покажет `healthy` (до 4 минут);
+5. если новая версия не поднялась, скрипт **сам возвращает предыдущий образ** и помечает деплой в Actions красным.
+
+Ход выкладки виден во вкладке **Actions** репозитория, шаг `deploy`. Два деплоя одновременно (ручной и из GitHub) не мешают друг другу: второй ждёт первого.
+
+**Откат вручную** на предыдущую версию бота: `./scripts/deploy.sh rollback`. Следующий деплой снова поставит свежую версию.
+
+Чтобы сервер скачивал образ без входа в GHCR, пакет должен быть публичным: **github.com → Packages → bankinfo_bot → Package settings → Change visibility → Public** (один раз). Пока пакет закрыт, деплой просто собирает образ на сервере, как раньше.
 
 Ключ для GitHub отдельный и умеет только запускать `scripts/deploy.sh`: войти с ним в консоль сервера нельзя.
 
