@@ -10,7 +10,7 @@ from bot.db import repo
 from bot.db.engine import create_tables, make_engine, make_sessionmaker
 from bot.db.models import Base
 from bot.keyboards import (
-    alert_ccy_menu, alert_kind_menu, converter_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, rates_menu,
+    alert_ccy_menu, alert_kind_menu, chart_menu, converter_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, rates_menu,
     settings_menu,
 )
 from bot.services.models import CurrencyRate, MetalPrice
@@ -27,6 +27,10 @@ class FakeProvider:
     async def rates(self, source):
         spread = 0 if source is Source.NBU else 1
         return [CurrencyRate(c, "UAH", v - spread, v) for c, v in self.sale[source].items()]
+
+    async def nbu_history(self, ccy, days, today):
+        from datetime import timedelta
+        return [(today - timedelta(days=days - i), Decimal("41") + Decimal(i) / 10) for i in range(days + 1)]
 
     async def metals(self):
         return [MetalPrice("XAU", "Золото", Decimal("170000"), datetime(2026, 12, 1).date())]
@@ -105,6 +109,7 @@ async def test_alert_upsert_and_delete(sm):
 def test_callback_data_fits_telegram_limit():
     kbs = [main_menu(), settings_menu(), daily_menu(), alerts_menu([(10**9, "x")]), alert_kind_menu(),
            *(rates_menu(s) for s in Source),
+           chart_menu(Source.PRIVAT_CASHLESS, "USD", 365, ["USD", "EUR", "PLN", "GBP", "CHF", "CZK"]),
            converter_menu(Source.PRIVAT_CASHLESS, "USD", "sell", ["USD", "EUR", "PLN", "GBP", "CHF", "CZK"]),
            alert_ccy_menu(Source.PRIVAT_CASHLESS, ["USD", "EUR", "PLN", "GBP"]),
            alert_threshold_menu(Source.PRIVAT_CASHLESS, "USD")]
