@@ -88,7 +88,8 @@ async def check_sources(provider, health: Health, notifier: AdminNotifier, now: 
         except Exception:
             pass  # ошибка уже в логе провайдера; судим по времени последнего успеха
         ok_at = freshness(source)
-        is_down = ok_at is None or now - ok_at > SOURCE_DOWN_AFTER
+        # Ни разу не ответил: отсчитываем час от запуска бота, а не тревожим сразу
+        is_down = now - (ok_at or health.started_at) > SOURCE_DOWN_AFTER
         if is_down and source not in health.down:
             health.down.add(source)
             since = f"с {ok_at.astimezone(_kyiv()):%H:%M}" if ok_at else "с запуска бота"

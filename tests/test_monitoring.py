@@ -84,7 +84,7 @@ async def test_unhandled_error_answers_user_and_notifies_admin(sm):  # noqa: F81
 async def test_check_sources_reports_outage_and_recovery():
     out = Outbox()
     notifier = AdminNotifier(frozenset({1}), out)
-    health = Health()
+    health = Health(started_at=NOW - timedelta(days=1))
     fresh = {s: NOW - timedelta(minutes=5) for s in Source}
     fresh[Source.MONO] = NOW - timedelta(hours=2)
     provider = FreshProvider(fresh)
@@ -99,6 +99,16 @@ async def test_check_sources_reports_outage_and_recovery():
     provider.ok_at[Source.MONO] = NOW + timedelta(minutes=19)
     await check_sources(provider, health, notifier, NOW + timedelta(minutes=20))
     assert health.down == set() and "снова отвечает" in out.messages[-1][1]
+
+
+async def test_never_answered_source_waits_an_hour_from_start():
+    out = Outbox()
+    health = Health(started_at=NOW)
+    provider = FreshProvider({s: NOW for s in Source if s is not Source.NBU})
+    await check_sources(provider, health, AdminNotifier(frozenset({1}), out), NOW + timedelta(minutes=10))
+    assert out.messages == []
+    await check_sources(provider, health, AdminNotifier(frozenset({1}), out), NOW + timedelta(minutes=70))
+    assert health.down == {Source.NBU} and "с запуска бота" in out.messages[0][1]
 
 
 async def test_tick_runs_other_steps_when_one_fails(sm, monkeypatch):  # noqa: F811
