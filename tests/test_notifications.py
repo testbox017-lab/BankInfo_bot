@@ -10,7 +10,7 @@ from bot.db import repo
 from bot.db.engine import create_tables, make_engine, make_sessionmaker
 from bot.db.models import Base
 from bot.keyboards import (
-    alert_ccy_menu, alert_kind_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, rates_menu,
+    alert_ccy_menu, alert_kind_menu, converter_menu, alert_threshold_menu, alerts_menu, daily_menu, main_menu, rates_menu,
     settings_menu,
 )
 from bot.services.models import CurrencyRate, MetalPrice
@@ -105,6 +105,7 @@ async def test_alert_upsert_and_delete(sm):
 def test_callback_data_fits_telegram_limit():
     kbs = [main_menu(), settings_menu(), daily_menu(), alerts_menu([(10**9, "x")]), alert_kind_menu(),
            *(rates_menu(s) for s in Source),
+           converter_menu(Source.PRIVAT_CASHLESS, "USD", "sell", ["USD", "EUR", "PLN", "GBP", "CHF", "CZK"]),
            alert_ccy_menu(Source.PRIVAT_CASHLESS, ["USD", "EUR", "PLN", "GBP"]),
            alert_threshold_menu(Source.PRIVAT_CASHLESS, "USD")]
     for kb in kbs:

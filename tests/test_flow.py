@@ -108,3 +108,24 @@ async def test_settings_flow_creates_alert_and_daily(env):
         assert user.daily_time.hour == 9
         (alert,) = await repo.list_alerts(s, 1)
         assert (alert.ccy, alert.threshold_pct, alert.baseline) == ("USD", Decimal("1"), Decimal("42"))
+
+
+async def test_converter_buttons_and_typed_amount(env):
+    from bot.keyboards import Conv
+    dp, bot, session, _ = env
+    # 1000 грн -> USD по курсу продажи Привата (нал) 42.00
+    await dp.feed_update(bot, cb(Conv(src="cash", ccy="USD", dir="buy", amount="1000").pack()))
+    assert "1 000.00 UAH = 23.81 USD" in session.calls[-2].text
+    assert "продажи 42.00" in session.calls[-2].text
+    # меняем направление и пишем сумму сообщением: 100 USD -> UAH по покупке 41.00
+    await dp.feed_update(bot, cb(Conv(src="cash", ccy="USD", dir="sell").pack()))
+    await dp.feed_update(bot, msg("1 00,5"))
+    assert "100.50 USD = 4 120.50 UAH" in session.calls[-1].text
+    await dp.feed_update(bot, msg("сто"))
+    assert "Не понял сумму" in session.calls[-1].text
+    # у НБУ один курс; валюта, которой нет у источника, заменяется на USD
+    await dp.feed_update(bot, cb(Conv(src="nbu", ccy="EUR", dir="buy", amount="417").pack()))
+    assert "417.00 UAH = 10.00 USD" in session.calls[-2].text and "по курсу 41.70" in session.calls[-2].text
+    # команды в режиме конвертера по-прежнему работают
+    await dp.feed_update(bot, msg("/rates"))
+    assert "ПриватБанк" in session.calls[-1].text
