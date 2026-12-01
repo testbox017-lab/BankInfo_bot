@@ -10,23 +10,34 @@ class Config:
     cache_ttl: int
     database_url: str
     alert_check_minutes: int
+    public: bool = False
 
 
 def load_config() -> Config:
     token = os.getenv("BOT_TOKEN", "").strip()
     if not token:
         raise RuntimeError("BOT_TOKEN не задан. Скопируйте .env.example в .env и впишите токен.")
-    raw_users = os.getenv("ALLOWED_USERS", "")
-    users = _ids(raw_users)
+    users = _ids(os.getenv("ALLOWED_USERS", ""), "ALLOWED_USERS")
+    admins = _ids(os.getenv("ADMIN_IDS", ""), "ADMIN_IDS")
+    public = os.getenv("PUBLIC_BOT", "").strip() == "1"
+    if not users and not admins and not public:
+        raise RuntimeError(
+            "ALLOWED_USERS и ADMIN_IDS пусты: бот был бы открыт всем. Впишите свой Telegram ID в ALLOWED_USERS "
+            "или, если бот действительно должен быть публичным, задайте PUBLIC_BOT=1."
+        )
     return Config(
         bot_token=token,
         allowed_users=users,
-        admin_ids=_ids(os.getenv("ADMIN_IDS", "")),
+        admin_ids=admins,
         cache_ttl=int(os.getenv("CACHE_TTL", "300")),
         database_url=os.getenv("DATABASE_URL", "postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo"),
         alert_check_minutes=int(os.getenv("ALERT_CHECK_MINUTES", "10")),
+        public=public,
     )
 
 
-def _ids(raw: str) -> frozenset[int]:
-    return frozenset(int(x) for x in raw.replace(" ", "").split(",") if x)
+def _ids(raw: str, name: str = "") -> frozenset[int]:
+    try:
+        return frozenset(int(x) for x in raw.replace(" ", "").split(",") if x)
+    except ValueError:
+        raise RuntimeError(f"{name}: ожидаются числовые Telegram ID через запятую, получено {raw!r}") from None

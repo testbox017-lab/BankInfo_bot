@@ -70,15 +70,15 @@ async def test_unhandled_error_answers_user_and_notifies_admin(sm):  # noqa: F81
 
     # ошибка в кнопке: callback получает ответ, «часики» не висят
     dp2 = build_dispatcher(FakeProvider(), sm, frozenset({1}), notifier)
-    bad = Router()
 
     async def explode_cb(call):
         raise RuntimeError("x")
 
-    bad.callback_query.register(explode_cb)
-    dp2.include_router(bad)
+    dp2.callback_query.register(explode_cb)  # свои хендлеры диспетчера проверяются раньше роутеров
     await dp2.feed_update(bot, cb("whatever"))
     assert isinstance(session.calls[-1], AnswerCallbackQuery) and session.calls[-1].show_alert
+    assert session.calls[-1].text == monitoring.ERROR_TEXT
+    assert any("RuntimeError" in t for _, t in out.messages)
 
 
 async def test_check_sources_reports_outage_and_recovery():
