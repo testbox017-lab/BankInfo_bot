@@ -7,8 +7,9 @@ from decimal import Decimal
 from html import escape
 
 from aiogram.exceptions import TelegramForbiddenError
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from .changes import day_changes
 from .comparison import collect
 from .constants import KYIV
 from .db import repo
@@ -78,12 +79,15 @@ def _bank_names(sources: list[Source]) -> str:
     return ", ".join(BANK_TITLES[s.bank] for s in sources)
 
 
-async def build_digest(provider: DataProvider, now: datetime) -> str:
+async def build_digest(provider: DataProvider, now: datetime, session: AsyncSession | None = None) -> str:
     parts = []
     for source in DIGEST_SOURCES:
         try:
             rates = await provider.rates(source)
-            parts.append(format_rates(rates, source, now, only=DIGEST_CCYS, fetched_at=_fetched_at(provider, source)))
+            changes = await day_changes(provider, session, source, rates, now)
+            parts.append(format_rates(
+                rates, source, now, only=DIGEST_CCYS, fetched_at=_fetched_at(provider, source), changes=changes
+            ))
         except Exception:
             log.exception("Дайджест: не удалось получить курсы %s", source.value)
     try:
@@ -109,7 +113,7 @@ async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, s
             return 0
         # Помечаем до отправки: если бот упадёт посреди рассылки, второй раз не пришлём
         await repo.mark_daily_sent(s, [u.id for u in users], now.date())
-    text = await build_digest(provider, now)
+        text = await build_digest(provider, now, s)
     blocked = []
     for user in users:
         if not await _safe_send(send, user.chat_id, text):

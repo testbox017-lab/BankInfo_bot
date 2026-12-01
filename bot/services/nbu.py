@@ -54,8 +54,10 @@ def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
     return rates
 
 
-async def fetch_all(session: aiohttp.ClientSession) -> list[dict]:
-    async with session.get(URL, params={"json": ""}) as resp:
+async def fetch_all(session: aiohttp.ClientSession, on: date | None = None) -> list[dict]:
+    """Все курсы НБУ на сегодня или на дату on."""
+    params = {"json": ""} if on is None else {"date": f"{on:%Y%m%d}", "json": ""}
+    async with session.get(URL, params=params) as resp:
         resp.raise_for_status()
         return await resp.json(content_type=None)
 

@@ -182,3 +182,13 @@ async def denied_users(s: AsyncSession) -> list[AccessRequest]:
         select(AccessRequest).where(AccessRequest.status == "denied").order_by(AccessRequest.name)
     )
     return list(res)
+
+
+async def rates_at(s: AsyncSession, source: str, at: datetime, lookback: timedelta = timedelta(days=7)) -> dict[str, RateSnapshot]:
+    """Курс каждой валюты, действовавший на момент at: последняя запись истории не позже at."""
+    res = await s.scalars(
+        select(RateSnapshot)
+        .where(RateSnapshot.source == source, RateSnapshot.ts <= at, RateSnapshot.ts > at - lookback)
+        .order_by(RateSnapshot.ts)
+    )
+    return {r.ccy: r for r in res}

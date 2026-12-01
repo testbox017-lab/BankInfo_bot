@@ -5,7 +5,9 @@ from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..changes import day_changes
 from ..constants import ERROR_TEXT, KYIV, MENU_TEXT
 from ..formatting import format_metals, format_rates
 from ..keyboards import Nav, main_menu, metals_menu, rates_menu
@@ -22,10 +24,14 @@ def fetched_at(provider: DataProvider, source: Source) -> datetime | None:
     return freshness(source) if freshness else None
 
 
-async def rates_screen(provider: DataProvider, source: Source) -> tuple[str, InlineKeyboardMarkup]:
+async def rates_screen(
+    provider: DataProvider, source: Source, session: AsyncSession | None = None
+) -> tuple[str, InlineKeyboardMarkup]:
     try:
         rates = await provider.rates(source)
-        text = format_rates(rates, source, datetime.now(KYIV), fetched_at=fetched_at(provider, source))
+        now = datetime.now(KYIV)
+        changes = await day_changes(provider, session, source, rates, now)
+        text = format_rates(rates, source, now, fetched_at=fetched_at(provider, source), changes=changes)
     except Exception:
         log.exception("Ошибка получения курсов: %s", source.value)
         text = ERROR_TEXT
@@ -48,8 +54,8 @@ async def cmd_start(message: Message) -> None:
                          reply_markup=main_menu())
 
 
-async def cmd_rates(message: Message, provider: DataProvider) -> None:
-    text, kb = await rates_screen(provider, Source.PRIVAT_CASH)
+async def cmd_rates(message: Message, provider: DataProvider, session: AsyncSession) -> None:
+    text, kb = await rates_screen(provider, Source.PRIVAT_CASH, session)
     await message.answer(text, reply_markup=kb)
 
 
@@ -62,9 +68,9 @@ async def cb_menu(call: CallbackQuery) -> None:
     await edit(call, MENU_TEXT, main_menu())
 
 
-async def cb_rates(call: CallbackQuery, callback_data: Nav, provider: DataProvider) -> None:
+async def cb_rates(call: CallbackQuery, callback_data: Nav, provider: DataProvider, session: AsyncSession) -> None:
     source = Source(callback_data.kind or Source.PRIVAT_CASH.value)
-    await edit(call, *await rates_screen(provider, source))
+    await edit(call, *await rates_screen(provider, source, session))
 
 
 async def cb_metals(call: CallbackQuery, provider: DataProvider) -> None:
