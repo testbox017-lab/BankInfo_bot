@@ -58,7 +58,7 @@ async def main() -> None:
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     provider = DataProvider(config.cache_ttl)
 
-    access = AccessControl(config.allowed_users, config.admin_ids)
+    access = AccessControl(config.allowed_users, config.admin_ids, config.public)
     await access.load(sessionmaker)
 
     async def send(chat_id: int, text: str) -> None:

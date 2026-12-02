@@ -1,7 +1,7 @@
 """Кто может пользоваться ботом: ALLOWED_USERS из .env плюс одобренные запросы из БД."""
 import logging
 from html import escape
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.filters import Command
@@ -11,25 +11,30 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .db import repo
+from .keyboards import main_menu
+
+MENU_TEXT = "Выберите, что показать:"
 
 log = logging.getLogger(__name__)
 
 
 class Access(CallbackData, prefix="acc"):
-    action: str  # request | approve | deny | list | revoke
+    action: Literal["request", "approve", "deny", "list", "revoke", "restore"]
     user_id: int | None = None
 
 
 class AccessControl:
-    def __init__(self, env_users: frozenset[int], admins: frozenset[int]):
+    def __init__(self, env_users: frozenset[int], admins: frozenset[int], public: bool = False):
         self.env_users = env_users
         # Админы: ADMIN_IDS, а если не заданы, все из ALLOWED_USERS
         self.admins = admins or env_users
         self.approved: set[int] = set()
+        # Открыт для всех только по явному PUBLIC_BOT=1, а не потому, что списки в .env пустые
+        self.public = public
 
     @property
     def open_to_all(self) -> bool:
-        return not self.env_users and not self.admins
+        return self.public
 
     async def load(self, sessionmaker: async_sessionmaker) -> None:
         async with sessionmaker() as s:
@@ -120,26 +125,37 @@ class AccessMiddleware(BaseMiddleware):
 
 # --- Действия администратора ---
 
-def users_screen(users, env_users: frozenset[int]) -> tuple[str, InlineKeyboardMarkup]:
+def _label(u) -> str:
+    return u.name + (f" @{u.username}" if u.username else "")
+
+
+def users_screen(users, env_users: frozenset[int], denied=()) -> tuple[str, InlineKeyboardMarkup]:
     lines = ["<b>Пользователи бота</b>", ""]
     if env_users:
         lines.append("Из ALLOWED_USERS в .env: " + ", ".join(f"<code>{u}</code>" for u in sorted(env_users)))
     if users:
-        lines += ["", "Одобрены через запрос (нажмите, чтобы закрыть доступ):"]
+        lines += ["", "Одобрены через запрос (❌ закрыть доступ):"]
     else:
         lines += ["", "Одобренных через запрос пока нет."]
+    if denied:
+        lines += ["", "Отклонены или отозваны (♻️ вернуть доступ):"]
     kb = InlineKeyboardBuilder()
     for u in users:
-        label = u.name + (f" @{u.username}" if u.username else "")
-        kb.button(text=f"❌ {label}"[:60], callback_data=Access(action="revoke", user_id=u.user_id))
+        kb.button(text=f"❌ {_label(u)}"[:60], callback_data=Access(action="revoke", user_id=u.user_id))
+    for u in denied:
+        kb.button(text=f"♻️ {_label(u)}"[:60], callback_data=Access(action="restore", user_id=u.user_id))
     kb.adjust(1)
     return "\n".join(lines), kb.as_markup()
+
+
+async def _users(session: AsyncSession, access: "AccessControl") -> tuple[str, InlineKeyboardMarkup]:
+    return users_screen(await repo.approved_users(session), access.env_users, await repo.denied_users(session))
 
 
 async def cmd_users(message: Message, session: AsyncSession, access: AccessControl) -> None:
     if not access.is_admin(message.from_user.id):
         return
-    text, kb = users_screen(await repo.approved_users(session), access.env_users)
+    text, kb = await _users(session, access)
     await message.answer(text, reply_markup=kb)
 
 
@@ -151,7 +167,7 @@ async def cb_admin(
         return
     action, uid = callback_data.action, callback_data.user_id
     if action == "list":
-        text, kb = users_screen(await repo.approved_users(session), access.env_users)
+        text, kb = await _users(session, access)
         await call.message.edit_text(text, reply_markup=kb)
         await call.answer()
         return
@@ -161,7 +177,7 @@ async def cb_admin(
     if action == "revoke":
         await repo.set_access_status(session, uid, "denied")
         access.approved.discard(uid)
-        text, kb = users_screen(await repo.approved_users(session), access.env_users)
+        text, kb = await _users(session, access)
         await call.message.edit_text("Доступ закрыт.\n\n" + text, reply_markup=kb)
         await call.answer()
         return
@@ -171,11 +187,17 @@ async def cb_admin(
         await call.answer("Запрос не найден.", show_alert=True)
         return
     who = escape(req.name) + (f" (@{escape(req.username)})" if req.username else "")
-    if action == "approve":
+    markup = None
+    if action in ("approve", "restore"):
         await repo.set_access_status(session, uid, "approved")
         access.approved.add(uid)
-        await call.message.edit_text(f"✅ Доступ открыт: {who}, ID <code>{uid}</code>")
-        note = "✅ Доступ к боту открыт! Нажмите /start."
+        if action == "restore":
+            text, kb = await _users(session, access)
+            await call.message.edit_text(f"♻️ Доступ возвращён: {who}\n\n" + text, reply_markup=kb)
+        else:
+            await call.message.edit_text(f"✅ Доступ открыт: {who}, ID <code>{uid}</code>")
+        note = "✅ Доступ к боту открыт! " + MENU_TEXT
+        markup = main_menu()
     else:
         await repo.set_access_status(session, uid, "denied")
         access.approved.discard(uid)
@@ -183,7 +205,7 @@ async def cb_admin(
         note = "Администратор отклонил запрос на доступ."
     await call.answer()
     try:
-        await bot.send_message(req.chat_id, note)
+        await bot.send_message(req.chat_id, note, reply_markup=markup)
     except Exception:
         log.exception("Не удалось сообщить пользователю %s о решении", uid)
 
@@ -191,5 +213,5 @@ async def cb_admin(
 def get_router() -> Router:
     router = Router()
     router.message.register(cmd_users, Command("users"))
-    router.callback_query.register(cb_admin, Access.filter(F.action.in_({"approve", "deny", "list", "revoke"})))
+    router.callback_query.register(cb_admin, Access.filter(F.action.in_({"approve", "deny", "list", "revoke", "restore"})))
     return router

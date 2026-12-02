@@ -1,33 +1,115 @@
+import re
+from typing import Literal
+
 from aiogram.filters.callback_data import CallbackData
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardMarkup
+from pydantic import field_validator, model_validator
 
 from .services.sources import Source
 
+# Callback-данные приходят от клиента, поэтому проверяем каждое поле: кнопка с неожиданными
+# данными просто не совпадёт ни с одним хендлером (её подхватит fallback «Кнопка устарела»).
+SOURCE_VALUES = {s.value for s in Source}
+CCY_RE = re.compile(r"^[A-Z]{3,5}$")
+
+
+def _source(v: str) -> str:
+    if v not in SOURCE_VALUES:
+        raise ValueError("unknown source")
+    return v
+
+
+def _ccy(v: str) -> str:
+    if not CCY_RE.match(v):
+        raise ValueError("bad currency code")
+    return v
+
 
 class Nav(CallbackData, prefix="nav"):
-    screen: str  # menu | rates | metals
+    screen: Literal["menu", "rates", "metals"]
     kind: str | None = None  # для rates: значение Source (cash | cashless | mono | nbu)
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v):
+        return None if v is None else _source(v)
 
 
 class Conv(CallbackData, prefix="cv"):
     """Экран конвертера: источник курса, валюта, направление, сумма (если нажата готовая)."""
     src: str         # значение Source
     ccy: str
-    dir: str         # buy: гривны -> валюта, sell: валюта -> гривны
+    dir: Literal["buy", "sell"]  # buy: гривны -> валюта, sell: валюта -> гривны
     amount: str | None = None
+
+    @field_validator("src")
+    @classmethod
+    def _src(cls, v):
+        return _source(v)
+
+    @field_validator("ccy")
+    @classmethod
+    def _c(cls, v):
+        return _ccy(v)
+
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):
+        if v is not None and not v.isdigit():
+            raise ValueError("bad amount")
+        return v
 
 
 class Chart(CallbackData, prefix="ch"):
     src: str   # значение Source
     ccy: str
     days: int
-    act: str = "edit"  # new: прислать новое сообщение с графиком, edit: перерисовать, close: удалить
+    act: Literal["new", "edit", "close"] = "edit"  # new: новое сообщение, edit: перерисовать, close: удалить
+
+    @field_validator("src")
+    @classmethod
+    def _src(cls, v):
+        return _source(v)
+
+    @field_validator("ccy")
+    @classmethod
+    def _c(cls, v):
+        return _ccy(v)
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v):
+        if v not in PERIOD_TITLES:
+            raise ValueError("bad period")
+        return v
 
 
 class Settings(CallbackData, prefix="set"):
-    action: str
+    action: Literal["open", "daily", "daily_set", "alerts", "alert_del", "alert_new", "alert_kind", "alert_ccy", "alert_thr"]
     value: str | None = None
+
+    @model_validator(mode="after")
+    def _value_matches_action(self):
+        v, a = self.value, self.action
+        if a == "daily_set":
+            ok = v == "off" or v in {t.replace(":", "") for t in DAILY_TIMES}
+        elif a == "alert_del":
+            ok = v is not None and v.isdigit()
+        elif a == "alert_kind":
+            ok = v in SOURCE_VALUES
+        elif a == "alert_ccy":
+            parts = (v or "").split("|")
+            ok = len(parts) == 2 and parts[0] in SOURCE_VALUES and bool(CCY_RE.match(parts[1]))
+        elif a == "alert_thr":
+            parts = (v or "").split("|")
+            ok = (len(parts) == 3 and parts[0] in SOURCE_VALUES and bool(CCY_RE.match(parts[1]))
+                  and parts[2] in THRESHOLDS)
+        else:
+            ok = v is None
+        if not ok:
+            raise ValueError(f"bad value for {a}")
+        return self
 
 
 DAILY_TIMES = ["07:00", "08:00", "09:00", "10:00", "12:00", "18:00", "20:00", "22:00"]
@@ -75,7 +157,7 @@ def metals_menu() -> InlineKeyboardMarkup:
 
 
 def settings_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
-    from .access import Access  # локальный импорт: access.py не зависит от клавиатур
+    from .access import Access  # локальный импорт: access.py сам импортирует клавиатуры
 
     kb = InlineKeyboardBuilder()
     kb.button(text="🕘 Ежедневная рассылка", callback_data=Settings(action="daily"))

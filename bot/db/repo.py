@@ -175,3 +175,10 @@ async def stats(s: AsyncSession) -> dict[str, int]:
             select(func.count()).select_from(AccessRequest).where(AccessRequest.status == "pending")
         ) or 0,
     }
+
+
+async def denied_users(s: AsyncSession) -> list[AccessRequest]:
+    res = await s.scalars(
+        select(AccessRequest).where(AccessRequest.status == "denied").order_by(AccessRequest.name)
+    )
+    return list(res)
