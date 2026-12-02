@@ -64,6 +64,8 @@ TARGETS: dict[str, list[Target]] = {
         Target("А-Банк (сайт)", sites.ABANK_URL, (Source.ABANK_CASH, Source.ABANK_CARD), browser=True),
         # Курс Ощадбанка берём со страницы «не найдено», поэтому 404 здесь норма
         Target("Ощадбанк (сайт)", sites.OSCHAD_URL, (Source.OSCHAD_CASH,), browser=True, ok=frozenset({404})),
+        # Дата в адресе на момент запуска бота: для проверки связи она не важна
+        Target("ОТП Банк (сайт)", sites.otp_url(), (Source.OTP_CARD,), browser=True),
         Target("Минфин, обменники", sites.MINFIN_URL, (Source.EXCHANGE,), browser=True),
     ],
     "🪙 Криптовалюты": [

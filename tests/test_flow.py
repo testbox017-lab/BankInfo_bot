@@ -98,7 +98,9 @@ async def test_stranger_requests_access_and_admin_approves(env):
     # чужой не может одобрить сам себя
     calls_before = len(session.calls)
     await dp.feed_update(bot, cb_from(Access(action="approve", user_id=2).pack(), STRANGER))
-    assert len(session.calls) == calls_before
+    # только ответ на нажатие (чтобы кнопка не «крутилась»), никаких сообщений и одобрения
+    assert [type(c).__name__ for c in session.calls[calls_before:]] == ["AnswerCallbackQuery"]
+    assert "уже отправлен" in session.calls[-1].text
     async with sm() as s:
         assert (await repo.get_access(s, 2)).status == "pending"
 

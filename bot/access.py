@@ -122,6 +122,15 @@ class AccessMiddleware(BaseMiddleware):
                 await event.message.edit_text(_("Запрос отправлен. Я напишу, когда администратор его одобрит."))
                 await self._notify_admins(bot, user)
                 return
+            if isinstance(event, CallbackQuery):
+                # Отвечаем на нажатие, иначе кнопка крутит «часики», пока Telegram не сдастся
+                if req and req.status == "pending":
+                    await event.answer(_("Запрос уже отправлен, ждите ответа."), show_alert=True)
+                elif req and req.status == "denied":
+                    await event.answer(_("Доступ к боту закрыт."), show_alert=True)
+                else:
+                    await event.answer()
+                return
             if not isinstance(event, Message) or event.chat.type != "private":
                 return
             if req and req.status == "pending":

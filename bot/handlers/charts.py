@@ -117,7 +117,14 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
     if d.act == "new":
         sent = await call.message.answer_photo(_media(entry), caption=caption, reply_markup=kb)
     else:
-        sent = await call.message.edit_media(InputMediaPhoto(media=_media(entry), caption=caption), reply_markup=kb)
+        try:
+            sent = await call.message.edit_media(InputMediaPhoto(media=_media(entry), caption=caption), reply_markup=kb)
+        except TelegramBadRequest as e:
+            # Нажали уже выбранный период или валюту: картинка та же, Telegram отвечает «not modified»
+            if "not modified" not in str(e):
+                raise
+            await call.answer()
+            return
     _remember_file_id(entry, sent)
     await call.answer()
 
