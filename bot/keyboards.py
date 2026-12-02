@@ -112,7 +112,7 @@ class Chart(CallbackData, prefix="ch"):
 class Settings(CallbackData, prefix="set"):
     action: Literal[
         "open", "daily", "daily_set", "alerts", "alert_del", "alert_new", "alert_kind", "alert_ccy", "alert_side",
-        "alert_thr", "dg_src", "dg_ccy", "dg_wd", "lang", "lang_set",
+        "alert_thr", "alert_custom", "dg_src", "dg_ccy", "dg_wd", "lang", "lang_set",
     ]
     value: str | None = None
 
@@ -134,7 +134,7 @@ class Settings(CallbackData, prefix="set"):
         elif a == "alert_ccy":
             parts = (v or "").split("|")
             ok = len(parts) == 2 and parts[0] in SOURCE_VALUES and bool(CCY_RE.match(parts[1]))
-        elif a == "alert_side":
+        elif a in ("alert_side", "alert_custom"):
             parts = (v or "").split("|")
             ok = (len(parts) == 3 and parts[0] in SOURCE_VALUES and bool(CCY_RE.match(parts[1]))
                   and parts[2] in SIDES)
@@ -409,10 +409,21 @@ def alert_threshold_menu(kind: Source, ccy: str, side: str = "sale", rate: Decim
         for v in below:
             kb.button(text=f"≤ {_fmt(v)}", callback_data=Settings(action="alert_thr", value=f"{base}b{_fmt(v)}"))
         sizes += [len(above), len(below)]
+    kb.button(text=_("✏️ Свой порог"), callback_data=Settings(action="alert_custom", value=f"{kind.value}|{ccy}|{side}"))
+    sizes.append(1)
     back = (Settings(action="alert_kind", value=kind.value) if kind is Source.NBU
             else Settings(action="alert_ccy", value=f"{kind.value}|{ccy}"))
     kb.button(text=_("⬅️ Назад"), callback_data=back)
     kb.adjust(*sizes, 1)
+    return kb.as_markup()
+
+
+def alert_custom_menu(kind: Source, ccy: str, side: str) -> InlineKeyboardMarkup:
+    """Под просьбой написать порог: вернуться к готовым порогам."""
+    kb = InlineKeyboardBuilder()
+    back = (Settings(action="alert_ccy", value=f"{kind.value}|{ccy}") if kind is Source.NBU
+            else Settings(action="alert_side", value=f"{kind.value}|{ccy}|{side}"))
+    kb.button(text=_("⬅️ Назад"), callback_data=back)
     return kb.as_markup()
 
 

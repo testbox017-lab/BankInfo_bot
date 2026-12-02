@@ -4,6 +4,8 @@ from decimal import Decimal
 
 from aiogram import F, Router
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,9 +17,11 @@ from ..db.models import Alert
 from ..formatting import ccy_name, rate_str
 from ..i18n import _, get_lang, set_lang
 from ..keyboards import (
+    TARGET_RE,
     BestAlert,
     Settings,
     alert_ccy_menu,
+    alert_custom_menu,
     alert_kind_menu,
     alert_side_menu,
     alert_threshold_menu,
@@ -67,8 +71,8 @@ async def _settings_text(session: AsyncSession, user_id: int) -> str:
     )
 
 
-async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str = "") -> None:
-    alerts = await repo.list_alerts(session, call.from_user.id)
+async def _alerts_view(session: AsyncSession, user_id: int, prefix: str = ""):
+    alerts = await repo.list_alerts(session, user_id)
     if alerts:
         lines = [_alert_label(a) for a in alerts]
         body = (_("«±%»: пришлю сообщение при каждом изменении курса на столько процентов.\n"
@@ -78,7 +82,11 @@ async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str
     else:
         body = _("Уведомлений пока нет. Добавьте первое: выберите банк, валюту и порог.")
     kb = alerts_menu([(a.id, _alert_label(a)) for a in alerts])
-    await edit(call, prefix + _("<b>Уведомления о курсе</b>") + "\n\n" + body, kb)
+    return prefix + _("<b>Уведомления о курсе</b>") + "\n\n" + body, kb
+
+
+async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str = "") -> None:
+    await edit(call, *await _alerts_view(session, call.from_user.id, prefix))
 
 
 async def cmd_settings(message: Message, session: AsyncSession, access: AccessControl) -> None:
@@ -235,6 +243,84 @@ async def cb_alert_thr(
     await _alerts_screen(call, session, _("✅ Готово: {done}").format(done=done) + "\n\n")
 
 
+class AlertInput(StatesGroup):
+    threshold = State()
+
+
+# Порог в процентах: до 50% (больше не бывает и не влезет в Numeric(6, 2))
+MAX_PCT = Decimal(50)
+
+
+def parse_threshold(text: str) -> tuple[str, Decimal] | None:
+    """«41.85» или «41,85» -> ("level", 41.85); «1.5%» -> ("pct", 1.5). None, если не похоже на порог."""
+    raw = text.strip().replace(",", ".").replace(" ", "")
+    pct = raw.endswith("%")
+    raw = raw.removesuffix("%")
+    if not TARGET_RE.match(raw):
+        return None
+    value = Decimal(raw)
+    if value <= 0 or (pct and value > MAX_PCT):
+        return None
+    return ("pct", value.quantize(Decimal("0.01"))) if pct else ("level", value)
+
+
+async def cb_alert_custom(call: CallbackQuery, callback_data: Settings, provider: DataProvider, state: FSMContext) -> None:
+    kind_raw, ccy, side = (callback_data.value or "").split("|")
+    kind = Source(kind_raw)
+    rate = await _current(call, provider, kind, ccy, side)
+    if rate is None:
+        return
+    await state.set_state(AlertInput.threshold)
+    await state.set_data({"kind": kind.value, "ccy": ccy, "side": side})
+    text = (_("{ccy}, {bank}: {what} сейчас <b>{rate}</b> UAH.").format(
+                ccy=ccy_name(ccy), bank=kind.title, what=side_word(kind, side), rate=rate_str(rate)) + "\n\n"
+            + _("Напишите порог сообщением:\n"
+                "• число, например <code>{example}</code>: сообщу один раз, когда курс дойдёт до него;\n"
+                "• процент, например <code>1.5%</code>: буду сообщать о каждом изменении на столько.").format(
+                example=rate_str(rate)))
+    await edit(call, text, alert_custom_menu(kind, ccy, side))
+
+
+async def msg_alert_threshold(message: Message, session: AsyncSession, provider: DataProvider, state: FSMContext) -> None:
+    data = await state.get_data()
+    kind, ccy, side = Source(data["kind"]), data["ccy"], data["side"]
+    parsed = parse_threshold(message.text or "")
+    if parsed is None:
+        await message.answer(_("Не понял порог. Напишите число, например <code>41.85</code>, или процент, "
+                               "например <code>1.5%</code> (не больше 50%)."), reply_markup=alert_custom_menu(kind, ccy, side))
+        return
+    try:
+        rates = {r.ccy: r for r in await provider.rates(kind)}
+    except Exception:
+        log.exception("Не удалось получить курс для уведомления")
+        await message.answer(_(ERROR_TEXT))
+        return
+    if ccy not in rates:
+        await state.clear()
+        await message.answer(_("Банк больше не отдаёт курс этой валюты."))
+        return
+    current = rates[ccy].buy if side == "buy" else rates[ccy].sale
+    what = side_word(kind, side)
+    mode, value = parsed
+    if mode == "pct":
+        await repo.upsert_alert(session, message.from_user.id, kind.value, ccy, value, current, side=side)
+        done = _("сообщу, когда {what} {ccy} ({bank}) отойдёт от {rate} на {pct}%.").format(
+            what=what, ccy=ccy_name(ccy), bank=kind.title, rate=rate_str(current), pct=_n(value))
+    else:
+        if value == current:
+            await message.answer(_("Курс уже {rate}, напишите другой порог.").format(rate=rate_str(value)))
+            return
+        mode = "above" if value > current else "below"
+        await repo.upsert_alert(session, message.from_user.id, kind.value, ccy, None, current,
+                                side=side, mode=mode, target=value)
+        where = _("поднимется до") if mode == "above" else _("опустится до")
+        done = _("сообщу один раз, когда {what} {ccy} ({bank}) {where} {rate}.").format(
+            what=what, ccy=ccy_name(ccy), bank=kind.title, where=where, rate=rate_str(value))
+    await state.clear()
+    text, kb = await _alerts_view(session, message.from_user.id, _("✅ Готово: {done}").format(done=done) + "\n\n")
+    await message.answer(text, reply_markup=kb)
+
+
 async def cb_best(call: CallbackQuery, callback_data: BestAlert, session: AsyncSession, provider: DataProvider) -> None:
     """Уведомление о лучшем курсе среди всех банков."""
     d = callback_data
@@ -335,6 +421,9 @@ def get_router() -> Router:
     router.callback_query.register(cb_alert_ccy, Settings.filter(F.action == "alert_ccy"))
     router.callback_query.register(cb_alert_side, Settings.filter(F.action == "alert_side"))
     router.callback_query.register(cb_alert_thr, Settings.filter(F.action == "alert_thr"))
+    router.callback_query.register(cb_alert_custom, Settings.filter(F.action == "alert_custom"))
+    router.message.register(msg_alert_threshold, AlertInput.threshold, F.chat.type == "private",
+                            F.text & ~F.text.startswith("/"))
     router.callback_query.register(cb_best, BestAlert.filter())
     router.callback_query.register(cb_lang, Settings.filter(F.action == "lang"))
     router.callback_query.register(cb_lang_set, Settings.filter(F.action == "lang_set"))
