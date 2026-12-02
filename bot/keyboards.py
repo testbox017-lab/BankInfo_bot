@@ -18,6 +18,9 @@ Direction = Literal["buy", "sell"]
 CCY_RE = re.compile(r"^[A-Z]{3,5}$")
 
 
+FAV = "fav"  # вместо источника в кнопках меню: открыть любимый банк пользователя
+
+
 def _source(v: str) -> str:
     if v not in SOURCE_VALUES:
         raise ValueError("unknown source")
@@ -57,7 +60,7 @@ class Cmp(CallbackData, prefix="cmp"):
 
 class Conv(CallbackData, prefix="cv"):
     """Экран конвертера: источник курса, валюта, направление, сумма (если нажата готовая)."""
-    src: str         # значение Source
+    src: str         # значение Source или FAV (любимый банк пользователя, кнопка главного меню)
     ccy: str
     dir: Direction  # buy: гривны -> валюта, sell: валюта -> гривны
     amount: str | None = None
@@ -65,7 +68,7 @@ class Conv(CallbackData, prefix="cv"):
     @field_validator("src")
     @classmethod
     def _src(cls, v):
-        return _source(v)
+        return v if v == FAV else _source(v)
 
     @field_validator("ccy")
     @classmethod
@@ -192,10 +195,11 @@ THRESHOLDS = ["0.5", "1", "2", "5"]
 
 def main_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text=_("💵 Курсы валют"), callback_data=Nav(screen="rates", kind=Source.PRIVAT_CASH.value))
+    # Без источника: откроется любимый (последний открытый) банк пользователя
+    kb.button(text=_("💵 Курсы валют"), callback_data=Nav(screen="rates"))
     kb.button(text=_("📊 Сравнение банков"), callback_data=Cmp(ccy="USD", kind="cash"))
     kb.button(text=_("🥇 Металлы"), callback_data=Nav(screen="metals"))
-    kb.button(text=_("💱 Конвертер"), callback_data=Conv(src=Source.PRIVAT_CASH.value, ccy="USD", dir="buy"))
+    kb.button(text=_("💱 Конвертер"), callback_data=Conv(src=FAV, ccy="USD", dir="buy"))
     kb.button(text=_("₿ Криптовалюты"), callback_data=Nav(screen="crypto"))
     kb.button(text=_("⚙️ Рассылка и уведомления"), callback_data=Settings(action="open"))
     kb.adjust(2, 2, 1, 1)

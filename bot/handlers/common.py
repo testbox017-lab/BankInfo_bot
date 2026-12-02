@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..changes import day_changes
 from ..constants import ERROR_TEXT, HELP_TEXT, KYIV, MENU_TEXT
+from ..db import repo
 from ..formatting import format_crypto, format_metals, format_rates
 from ..i18n import _
 from ..keyboards import Nav, crypto_menu, main_menu, metals_menu, rates_menu
@@ -81,8 +82,22 @@ async def cmd_help(message: Message) -> None:
     await message.answer(_(HELP_TEXT), reply_markup=main_menu())
 
 
+async def favourite(session: AsyncSession | None, user_id: int) -> Source:
+    """Любимый банк пользователя (последний открытый), по умолчанию ПриватБанк, наличный."""
+    user = await repo.get_user(session, user_id) if session is not None else None
+    try:
+        return Source(user.fav_source) if user and user.fav_source else Source.PRIVAT_CASH
+    except ValueError:  # источник убрали из бота
+        return Source.PRIVAT_CASH
+
+
+async def remember_favourite(session: AsyncSession | None, user_id: int, source: Source) -> None:
+    if session is not None:
+        await repo.set_fav_source(session, user_id, source.value)
+
+
 async def cmd_rates(message: Message, provider: DataProvider, session: AsyncSession) -> None:
-    text, kb = await rates_screen(provider, Source.PRIVAT_CASH, session)
+    text, kb = await rates_screen(provider, await favourite(session, message.from_user.id), session)
     await message.answer(text, reply_markup=kb)
 
 
@@ -105,7 +120,11 @@ async def cb_menu(call: CallbackQuery) -> None:
 
 
 async def cb_rates(call: CallbackQuery, callback_data: Nav, provider: DataProvider, session: AsyncSession) -> None:
-    source = Source(callback_data.kind or Source.PRIVAT_CASH.value)
+    if callback_data.kind:  # выбрали банк: запоминаем как любимый
+        source = Source(callback_data.kind)
+        await remember_favourite(session, call.from_user.id, source)
+    else:  # «Курсы валют» из меню
+        source = await favourite(session, call.from_user.id)
     await edit(call, *await rates_screen(provider, source, session))
 
 
