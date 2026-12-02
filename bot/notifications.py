@@ -30,12 +30,13 @@ from .formatting import (
 )
 from .history import HistoryRecorder
 from .history import prune as prune_history
+from .i18n import _, use_lang
 from .keyboards import alert_message_menu
 from .messages import split_message
 from .monitoring import AdminNotifier, Health, check_sources
 from .services.models import CurrencyRate
 from .services.provider import DataProvider
-from .services.sources import BANK_TITLES, Source
+from .services.sources import Source, bank_title
 
 log = logging.getLogger(__name__)
 
@@ -63,19 +64,20 @@ def alert_triggered(alert: Alert, current: Decimal) -> bool:
 
 def side_word(source: Source, side: str) -> str:
     if source is Source.NBU:
-        return "курс"
-    return "покупка" if side == "buy" else "продажа"
+        return _("курс")
+    return _("покупка") if side == "buy" else _("продажа")
 
 
 def best_alert_text(alert: Alert, best: best_alerts.Best) -> str:
-    kind = best_alerts.KIND_TITLES[best_alerts.BEST_KINDS[alert.kind]]
+    kind = best_alerts.kind_title(alert.kind)
     target = rate_str(alert.target) if alert.target is not None else "?"
     if alert.side == "sale":
-        what = f"купить <b>{ccy_name(alert.ccy)}</b> ({kind}) можно за {rate_str(best.value)} UAH"
+        what = _("купить <b>{ccy}</b> ({kind}) можно за {rate} UAH")
     else:
-        what = f"продать <b>{ccy_name(alert.ccy)}</b> ({kind}) можно за {rate_str(best.value)} UAH"
-    return (f"⭐ Лучший курс: {what} в {escape(best.where)} (порог {target}).\n"
-            "Это уведомление сработало и удалено.")
+        what = _("продать <b>{ccy}</b> ({kind}) можно за {rate} UAH")
+    what = what.format(ccy=ccy_name(alert.ccy), kind=kind, rate=rate_str(best.value))
+    return (_("⭐ Лучший курс: {what} в {where} (порог {target}).").format(what=what, where=escape(best.where), target=target)
+            + "\n" + _("Это уведомление сработало и удалено."))
 
 
 def alert_text(alert: Alert, current: Decimal) -> str:
@@ -83,17 +85,20 @@ def alert_text(alert: Alert, current: Decimal) -> str:
     what = side_word(source, alert.side)
     head = f"<b>{ccy_name(alert.ccy)}</b>, {source.title}"
     if alert.mode in ("above", "below") and alert.target is not None:
-        arrow, verb = ("📈", "поднялась до") if alert.mode == "above" else ("📉", "опустилась до")
-        if what == "курс":
-            verb = verb.replace("лась", "лся")
+        up = alert.mode == "above"
+        arrow = "📈" if up else "📉"
+        # «курс» мужского рода, «покупка» и «продажа» женского
+        if source is Source.NBU:
+            verb = _("поднялся до") if up else _("опустился до")
+        else:
+            verb = _("поднялась до") if up else _("опустилась до")
         return (f"{arrow} {head}: {what} {verb} {rate_str(current)} UAH "
-                f"(порог {rate_str(alert.target)}).\nЭто уведомление сработало и удалено.")
+                + _("(порог {target}).").format(target=rate_str(alert.target))
+                + "\n" + _("Это уведомление сработало и удалено."))
     pct = change_pct(alert.baseline, current)
     arrow = "📈" if pct > 0 else "📉"
-    return (
-        f"{arrow} {head}: изменился на "
-        f"{money(pct)}%: {what} {rate_str(alert.baseline)} → {rate_str(current)} UAH"
-    )
+    return f"{arrow} {head}: " + _("изменился на {pct}%: {what} {before} → {now} UAH").format(
+        pct=money(pct), what=what, before=rate_str(alert.baseline), now=rate_str(current))
 
 
 DIGEST_CCYS = digest_prefs.DEFAULT_CCYS
@@ -108,23 +113,25 @@ def _fetched_at(provider, source: Source) -> datetime | None:
 
 async def best_block(provider, now: datetime) -> str:
     """Где выгоднее купить и продать основные валюты по всем банкам."""
-    lines = ["<b>Где выгоднее</b> (все банки)"]
-    for kind, title in (("cash", "наличные"), ("card", "карта")):
-        rows, _ = await collect(provider, kind, BEST_CCYS)
+    lines = [_("<b>Где выгоднее</b> (все банки)")]
+    for kind, title in (("cash", _("наличные")), ("card", _("карта"))):
+        rows, _nbu = await collect(provider, kind, BEST_CCYS)
         for ccy in BEST_CCYS:
             best = best_of(rows[ccy], now)
             if best is None:
                 continue
             cheapest, sale, dearest, buy = best
             lines.append(
-                f"{FLAGS.get(ccy, '')} {ccy}, {title}: купить {rate_str(sale)} ({escape(_bank_names(cheapest))}), "
-                f"продать {rate_str(buy)} ({escape(_bank_names(dearest))})"
+                f"{FLAGS.get(ccy, '')} {ccy}, {title}: "
+                + _("купить {sale} ({cheapest}), продать {buy} ({dearest})").format(
+                    sale=rate_str(sale), cheapest=escape(_bank_names(cheapest)),
+                    buy=rate_str(buy), dearest=escape(_bank_names(dearest)))
             )
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def _bank_names(sources: list[Source]) -> str:
-    return ", ".join(BANK_TITLES[s.bank] for s in sources)
+    return ", ".join(bank_title(s.bank) for s in sources)
 
 
 # Итоги недели: основные валюты; банки из сводки пользователя, а если их там нет, Приват и НБУ
@@ -150,7 +157,7 @@ async def week_block(provider, session: AsyncSession | None, wanted: set[str], c
     lines = [f"{FLAGS.get(c, '')} <b>{c}</b>: " + " · ".join(items) for c, items in found.items() if items]
     if not lines:
         return ""
-    return "\n".join(["<b>📅 Итоги недели</b>", *lines, "", "<i>Курс продажи и изменение за 7 дней.</i>"])
+    return "\n".join([_("<b>📅 Итоги недели</b>"), *lines, "", _("<i>Курс продажи и изменение за 7 дней.</i>")])
 
 
 async def build_digest(
@@ -200,8 +207,8 @@ async def build_digest(
         except Exception:
             log.exception("Дайджест: не удалось посчитать итоги недели")
     if not parts:
-        return "Не удалось получить данные для ежедневной рассылки."
-    return "☀️ <b>Ежедневная сводка</b>\n\n" + "\n\n".join(parts)
+        return _("Не удалось получить данные для ежедневной рассылки.")
+    return _("☀️ <b>Ежедневная сводка</b>") + "\n\n" + "\n\n".join(parts)
 
 
 async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, now: datetime) -> int:
@@ -212,13 +219,15 @@ async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, s
             return 0
         # Помечаем до отправки: если бот упадёт посреди рассылки, второй раз не пришлём
         await repo.mark_daily_sent(s, [u.id for u in users], now.date())
-        # Одинаковые настройки -> один текст (курсы всё равно из кэша)
-        texts: dict[tuple[tuple[str, ...], tuple[str, ...]], str] = {}
+        # Одинаковые настройки и язык -> один текст (курсы всё равно из кэша)
+        texts: dict[tuple[tuple[str, ...], tuple[str, ...], str | None], str] = {}
         plan = []
         for user in users:
-            key = (tuple(digest_prefs.sources_of(user.digest_sources)), tuple(digest_prefs.ccys_of(user.digest_ccys)))
+            key = (tuple(digest_prefs.sources_of(user.digest_sources)), tuple(digest_prefs.ccys_of(user.digest_ccys)),
+                   user.lang)
             if key not in texts:
-                texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
+                with use_lang(user.lang):
+                    texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
             # Сводка со всеми банками и валютами длиннее лимита Telegram: шлем несколькими сообщениями
             plan += [(user.chat_id, part) for part in split_message(texts[key])]
     blocked = []
@@ -252,8 +261,9 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
                 found = best.get(alert.kind, {}).get((alert.ccy, alert.side))
                 if found is None or not alert_triggered(alert, found.value):
                     continue
-                value, text = found.value, best_alert_text(alert, found)
-                kb = alert_message_menu(alert.kind, None, alert.ccy)
+                with use_lang(alert.user.lang):
+                    value, text = found.value, best_alert_text(alert, found)
+                    kb = alert_message_menu(alert.kind, None, alert.ccy)
                 one_shot = True
             else:
                 rate = current.get(alert.kind, {}).get(alert.ccy)
@@ -263,8 +273,9 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
                 if not alert_triggered(alert, value):
                     continue
                 one_shot = alert.mode != "pct"
-                text = alert_text(alert, value)
-                kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
+                with use_lang(alert.user.lang):
+                    text = alert_text(alert, value)
+                    kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
             if sent:
                 await asyncio.sleep(SEND_INTERVAL)
             if not await _safe_send(send, alert.user.chat_id, text, kb):

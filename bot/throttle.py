@@ -13,7 +13,9 @@ from typing import Any
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject, User
 
-TOO_OFTEN = "⏳ Слишком много запросов. Подождите несколько секунд."
+from .i18n import N_, _
+
+TOO_OFTEN = N_("⏳ Слишком много запросов. Подождите несколько секунд.")
 
 
 class Throttle(BaseMiddleware):
@@ -57,10 +59,10 @@ class Throttle(BaseMiddleware):
         if user is None or user.id in self.exempt or self.hit(user.id):
             return await handler(event, data)
         if isinstance(event, CallbackQuery):
-            await event.answer(TOO_OFTEN)
+            await event.answer(_(TOO_OFTEN))
         elif isinstance(event, Message) and event.chat.type == "private":
             now = self.clock()
             if now - self._warned.get(user.id, float("-inf")) >= self.WARN_EVERY:
                 self._warned[user.id] = now
-                await event.answer(TOO_OFTEN)
+                await event.answer(_(TOO_OFTEN))
         return None

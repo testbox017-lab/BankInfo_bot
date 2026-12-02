@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from ..i18n import N_, _
+
 
 class Source(str, Enum):
     PRIVAT_CASH = "cash"          # ПриватБанк, наличный курс в отделениях
@@ -24,7 +26,7 @@ class Source(str, Enum):
 
     @property
     def title(self) -> str:  # type: ignore[override]  # str.title() у значений не используется
-        return INFO[self].title
+        return _(INFO[self].title)
 
     @property
     def bank(self) -> str:
@@ -37,7 +39,7 @@ class Source(str, Enum):
 
     @property
     def short(self) -> str:
-        return INFO[self].short
+        return _(INFO[self].short)
 
     @property
     def is_privat(self) -> bool:
@@ -53,25 +55,30 @@ class SourceInfo:
 
 
 INFO = {
-    Source.PRIVAT_CASH: SourceInfo("privat", "cash", "ПриватБанк, наличный", "Приват нал"),
-    Source.PRIVAT_CASHLESS: SourceInfo("privat", "card", "ПриватБанк, безналичный", "Приват безнал"),
-    Source.MONO: SourceInfo("mono", "card", "Монобанк", "Моно"),
-    Source.NBU: SourceInfo("nbu", "official", "НБУ, официальный", "НБУ"),
-    Source.PUMB_CASH: SourceInfo("pumb", "cash", "ПУМБ, наличный", "ПУМБ нал"),
-    Source.PUMB_CARD: SourceInfo("pumb", "card", "ПУМБ, коммерческий (карты)", "ПУМБ карта"),
-    Source.UKRSIB_CASH: SourceInfo("ukrsib", "cash", "Укрсиббанк, в кассе", "Укрсиб нал"),
-    Source.UKRSIB_CARD: SourceInfo("ukrsib", "card", "Укрсиббанк, онлайн", "Укрсиб онлайн"),
-    Source.ABANK_CASH: SourceInfo("abank", "cash", "А-Банк, в отделениях", "А-Банк нал"),
-    Source.ABANK_CARD: SourceInfo("abank", "card", "А-Банк, для карт", "А-Банк карта"),
-    Source.OSCHAD_CASH: SourceInfo("oschad", "cash", "Ощадбанк, в отделениях", "Ощад нал"),
-    Source.OTP_CARD: SourceInfo("otp", "card", "ОТП Банк, в приложении", "ОТП"),
-    Source.EXCHANGE: SourceInfo("obmen", "cash", "Обменники, средний по Украине", "Обменники"),
+    Source.PRIVAT_CASH: SourceInfo("privat", "cash", N_("ПриватБанк, наличный"), N_("Приват нал")),
+    Source.PRIVAT_CASHLESS: SourceInfo("privat", "card", N_("ПриватБанк, безналичный"), N_("Приват безнал")),
+    Source.MONO: SourceInfo("mono", "card", N_("Монобанк"), N_("Моно")),
+    Source.NBU: SourceInfo("nbu", "official", N_("НБУ, официальный"), N_("НБУ")),
+    Source.PUMB_CASH: SourceInfo("pumb", "cash", N_("ПУМБ, наличный"), N_("ПУМБ нал")),
+    Source.PUMB_CARD: SourceInfo("pumb", "card", N_("ПУМБ, коммерческий (карты)"), N_("ПУМБ карта")),
+    Source.UKRSIB_CASH: SourceInfo("ukrsib", "cash", N_("Укрсиббанк, в кассе"), N_("Укрсиб нал")),
+    Source.UKRSIB_CARD: SourceInfo("ukrsib", "card", N_("Укрсиббанк, онлайн"), N_("Укрсиб онлайн")),
+    Source.ABANK_CASH: SourceInfo("abank", "cash", N_("А-Банк, в отделениях"), N_("А-Банк нал")),
+    Source.ABANK_CARD: SourceInfo("abank", "card", N_("А-Банк, для карт"), N_("А-Банк карта")),
+    Source.OSCHAD_CASH: SourceInfo("oschad", "cash", N_("Ощадбанк, в отделениях"), N_("Ощад нал")),
+    Source.OTP_CARD: SourceInfo("otp", "card", N_("ОТП Банк, в приложении"), N_("ОТП")),
+    Source.EXCHANGE: SourceInfo("obmen", "cash", N_("Обменники, средний по Украине"), N_("Обменники")),
 }
 
-# Банки в порядке кнопок: (id, название)
-BANKS = [("privat", "ПриватБанк"), ("mono", "Монобанк"), ("pumb", "ПУМБ"), ("ukrsib", "Укрсиббанк"), ("abank", "А-Банк"),
-         ("oschad", "Ощадбанк"), ("otp", "ОТП Банк"), ("obmen", "Обменники"), ("nbu", "НБУ")]
+# Банки в порядке кнопок: (id, название). Названия выводить через bank_title(): оно переводит
+BANKS = [("privat", N_("ПриватБанк")), ("mono", N_("Монобанк")), ("pumb", N_("ПУМБ")), ("ukrsib", N_("Укрсиббанк")),
+         ("abank", N_("А-Банк")), ("oschad", N_("Ощадбанк")), ("otp", N_("ОТП Банк")),
+         ("obmen", N_("Обменники")), ("nbu", N_("НБУ"))]
 BANK_TITLES = dict(BANKS)
+
+
+def bank_title(bank: str) -> str:
+    return _(BANK_TITLES[bank])
 
 
 def bank_sources(bank: str) -> list[Source]:

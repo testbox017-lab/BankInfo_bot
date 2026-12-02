@@ -45,7 +45,7 @@ async def test_chart_rendered_once_then_sent_by_file_id(env, monkeypatch):  # no
     dp, bot, session, _ = env
     renders = []
 
-    def fake_render(d, title, tz):
+    def fake_render(d, title, tz, footer=""):
         renders.append(title)
         return b"png"
 

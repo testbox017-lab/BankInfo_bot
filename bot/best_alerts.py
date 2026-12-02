@@ -11,11 +11,13 @@ from typing import Literal, cast
 
 from .comparison import collect
 from .formatting import best_of
-from .services.sources import BANK_TITLES, Source
+from .i18n import N_, _
+from .services.sources import Source, bank_title
 
 BestKind = Literal["best_cash", "best_card"]
 BEST_KINDS: dict[str, Literal["cash", "card"]] = {"best_cash": "cash", "best_card": "card"}
-KIND_TITLES = {"cash": "наличные", "card": "карта / онлайн"}
+# Выводить через kind_title(): переводит
+KIND_TITLES = {"cash": N_("наличные"), "card": N_("карта / онлайн")}
 CCYS = ["USD", "EUR", "PLN", "GBP"]
 # Какой порог имеет смысл для стороны: купить дешевле или продать дороже
 MODE_FOR_SIDE = {"sale": "below", "buy": "above"}
@@ -31,9 +33,14 @@ def as_kind(kind: str) -> BestKind:
     return cast(BestKind, kind)
 
 
+def kind_title(kind: str) -> str:
+    """«наличные» для best_cash."""
+    return _(KIND_TITLES[BEST_KINDS[kind]])
+
+
 def title(kind: str) -> str:
     """«лучший курс, наличные» для best_cash."""
-    return f"лучший курс, {KIND_TITLES[BEST_KINDS[kind]]}"
+    return _("лучший курс, {kind}").format(kind=kind_title(kind))
 
 
 @dataclass(frozen=True)
@@ -43,12 +50,12 @@ class Best:
 
     @property
     def where(self) -> str:
-        return ", ".join(BANK_TITLES[s.bank] for s in self.sources)
+        return ", ".join(bank_title(s.bank) for s in self.sources)
 
 
 async def best_rates(provider, kind: str, ccys: list[str], now: datetime) -> dict[tuple[str, str], Best]:
     """{(валюта, side): лучший свежий курс}. kind: best_cash / best_card. Нет свежих курсов: валюты нет в ответе."""
-    rows, _ = await collect(provider, BEST_KINDS[kind], ccys)
+    rows, _nbu = await collect(provider, BEST_KINDS[kind], ccys)
     result: dict[tuple[str, str], Best] = {}
     for ccy in ccys:
         found = best_of(rows[ccy], now)

@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 import aiohttp
 
+from ..i18n import N_
 from .models import CurrencyRate, MetalPrice
 from .sources import POPULAR
 
@@ -12,12 +13,12 @@ log = logging.getLogger(__name__)
 
 URL = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange"
 
-# Порядок вывода и названия
+# Порядок вывода и названия (переводятся при выводе через _)
 METALS = {
-    "XAU": "Золото",
-    "XAG": "Серебро",
-    "XPT": "Платина",
-    "XPD": "Палладий",
+    "XAU": N_("Золото"),
+    "XAG": N_("Серебро"),
+    "XPT": N_("Платина"),
+    "XPD": N_("Палладий"),
 }
 
 

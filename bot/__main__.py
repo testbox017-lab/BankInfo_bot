@@ -12,29 +12,36 @@ from .app import build_dispatcher
 from .config import load_config
 from .db.engine import make_engine, make_sessionmaker
 from .db.migrate import migrate
+from .i18n import LANGS, N_, tr
 from .monitoring import AdminNotifier, Health
 from .notifications import scheduler, supervise
 from .services.provider import DataProvider
 
 log = logging.getLogger(__name__)
 
+# (команда, описание); описания переводятся для меню команд Telegram на украинском
 COMMANDS = [
-    BotCommand(command="menu", description="Главное меню"),
-    BotCommand(command="rates", description="Курсы валют по банкам"),
-    BotCommand(command="compare", description="Сравнение банков: где выгоднее"),
-    BotCommand(command="metals", description="Цены на металлы НБУ"),
-    BotCommand(command="crypto", description="Курсы криптовалют"),
-    BotCommand(command="convert", description="Конвертер валют"),
-    BotCommand(command="chart", description="График курса"),
-    BotCommand(command="help", description="Что умеет бот"),
+    ("menu", N_("Главное меню")),
+    ("rates", N_("Курсы валют по банкам")),
+    ("compare", N_("Сравнение банков: где выгоднее")),
+    ("metals", N_("Цены на металлы НБУ")),
+    ("crypto", N_("Курсы криптовалют")),
+    ("convert", N_("Конвертер валют")),
+    ("chart", N_("График курса")),
+    ("language", N_("Язык / Мова")),
+    ("help", N_("Что умеет бот")),
 ]
 ADMIN_COMMANDS = COMMANDS + [
-    BotCommand(command="users", description="Пользователи бота"),
-    BotCommand(command="status", description="Состояние бота"),
-    BotCommand(command="ping", description="Проверка связи с Telegram, базой и банками"),
-    BotCommand(command="ban", description="Заблокировать: /ban ID"),
-    BotCommand(command="unban", description="Разблокировать: /unban ID"),
+    ("users", "Пользователи бота"),
+    ("status", "Состояние бота"),
+    ("ping", "Проверка связи с Telegram, базой и банками"),
+    ("ban", "Заблокировать: /ban ID"),
+    ("unban", "Разблокировать: /unban ID"),
 ]
+
+
+def bot_commands(items: list[tuple[str, str]], lang: str) -> list[BotCommand]:
+    return [BotCommand(command=c, description=tr(d, lang)) for c, d in items]
 
 
 def setup_logging() -> None:
@@ -45,10 +52,14 @@ def setup_logging() -> None:
 
 
 async def set_commands(bot: Bot, admins: frozenset[int]) -> None:
-    await bot.set_my_commands(COMMANDS)
+    # Без language_code: для всех, у кого Telegram не на украинском; uk: для украинского интерфейса
+    await bot.set_my_commands(bot_commands(COMMANDS, "ru"))
+    await bot.set_my_commands(bot_commands(COMMANDS, "uk"), language_code="uk")
     for admin_id in admins:
         try:
-            await bot.set_my_commands(ADMIN_COMMANDS, scope=BotCommandScopeChat(chat_id=admin_id))
+            for lang in LANGS:
+                await bot.set_my_commands(bot_commands(ADMIN_COMMANDS, lang), scope=BotCommandScopeChat(chat_id=admin_id),
+                                          language_code="uk" if lang == "uk" else None)
         except Exception:
             log.warning("Не удалось задать меню команд админу %s (он ещё не писал боту?)", admin_id)
 

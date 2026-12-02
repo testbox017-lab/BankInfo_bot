@@ -17,7 +17,8 @@ TEXT_MUTED = "#666666"
 GRID = "#e6e6e6"
 
 
-def render(data: ChartData, title: str, tz) -> bytes:
+def render(data: ChartData, title: str, tz, footer: str = "UAH, построено {when}") -> bytes:
+    """footer: подпись внизу (переведённая), {when} заменяется временем построения."""
     fig, ax = plt.subplots(figsize=(8, 4.5), dpi=120)
     fig.patch.set_facecolor("white")
     for series, color in zip(data.series, SERIES_COLORS, strict=False):
@@ -53,7 +54,7 @@ def render(data: ChartData, title: str, tz) -> bytes:
         else:  # все банки: легенда под графиком, чтобы не закрывать линии
             ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.09), frameon=False, fontsize=9, labelcolor=TEXT,
                       ncols=min(len(data.series), 4))
-    fig.text(0.99, 0.01, f"UAH, построено {datetime.now(tz):%d.%m.%Y %H:%M}", ha="right", fontsize=8, color=TEXT_MUTED)
+    fig.text(0.99, 0.01, footer.format(when=f"{datetime.now(tz):%d.%m.%Y %H:%M}"), ha="right", fontsize=8, color=TEXT_MUTED)
 
     buf = io.BytesIO()
     fig.tight_layout()

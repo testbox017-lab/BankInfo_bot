@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .constants import MENU_TEXT
 from .db import repo
+from .i18n import _, use_lang
 from .keyboards import main_menu
 
 log = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ def display_name(user: User) -> str:
 
 def request_button() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="🔑 Запросить доступ", callback_data=Access(action="request"))
+    kb.button(text=_("🔑 Запросить доступ"), callback_data=Access(action="request"))
     return kb.as_markup()
 
 
@@ -111,25 +112,25 @@ class AccessMiddleware(BaseMiddleware):
             req = await repo.get_access(s, user.id)
             if isinstance(event, CallbackQuery) and event.data == Access(action="request").pack():
                 if req and req.status == "pending":
-                    await event.answer("Запрос уже отправлен, ждите ответа.", show_alert=True)
+                    await event.answer(_("Запрос уже отправлен, ждите ответа."), show_alert=True)
                     return
                 if req and req.status == "denied":
-                    await event.answer("Администратор отклонил запрос.", show_alert=True)
+                    await event.answer(_("Администратор отклонил запрос."), show_alert=True)
                     return
                 await repo.save_access_request(s, user.id, event.message.chat.id, display_name(user), user.username)
                 await event.answer()
-                await event.message.edit_text("Запрос отправлен. Я напишу, когда администратор его одобрит.")
+                await event.message.edit_text(_("Запрос отправлен. Я напишу, когда администратор его одобрит."))
                 await self._notify_admins(bot, user)
                 return
             if not isinstance(event, Message) or event.chat.type != "private":
                 return
             if req and req.status == "pending":
-                await event.answer("Запрос на доступ уже отправлен, ждите ответа администратора.")
+                await event.answer(_("Запрос на доступ уже отправлен, ждите ответа администратора."))
             elif req and req.status == "denied":
-                await event.answer("Доступ к боту закрыт.")
+                await event.answer(_("Доступ к боту закрыт."))
             else:
                 await event.answer(
-                    "Это закрытый бот с курсами валют и ценами на металлы. Чтобы пользоваться им, запросите доступ.",
+                    _("Это закрытый бот с курсами валют и ценами на металлы. Чтобы пользоваться им, запросите доступ."),
                     reply_markup=request_button(),
                 )
 
@@ -225,7 +226,6 @@ async def cb_admin(
         await call.answer("Запрос не найден.", show_alert=True)
         return
     who = escape(req.name) + (f" (@{escape(req.username)})" if req.username else "")
-    markup = None
     if action in ("approve", "restore"):
         await repo.set_access_status(session, uid, "approved")
         access.grant(uid)
@@ -234,14 +234,20 @@ async def cb_admin(
             await call.message.edit_text(f"♻️ Доступ возвращён: {who}\n\n" + text, reply_markup=kb)
         else:
             await call.message.edit_text(f"✅ Доступ открыт: {who}, ID <code>{uid}</code>")
-        note = "✅ Доступ к боту открыт! " + MENU_TEXT
-        markup = main_menu()
+        approved = True
     else:
         await repo.set_access_status(session, uid, "denied")
         access.block(uid)
         await call.message.edit_text(f"🚫 Запрос отклонён: {who}, ID <code>{uid}</code>")
-        note = "Администратор отклонил запрос на доступ."
+        approved = False
     await call.answer()
+    # Ответ пользователю на его языке (если он уже выбирал язык), а не на языке админа
+    target = await repo.get_user(session, uid)
+    with use_lang(target.lang if target else None):
+        if approved:
+            note, markup = _("✅ Доступ к боту открыт!") + " " + _(MENU_TEXT), main_menu()
+        else:
+            note, markup = _("Администратор отклонил запрос на доступ."), None
     try:
         await bot.send_message(req.chat_id, note, reply_markup=markup)
     except Exception:

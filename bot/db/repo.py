@@ -8,14 +8,19 @@ from sqlalchemy.orm import aliased, selectinload
 from .models import AccessRequest, Alert, RateSnapshot, User
 
 
-async def upsert_user(s: AsyncSession, user_id: int, chat_id: int, username: str | None) -> User:
+async def upsert_user(
+    s: AsyncSession, user_id: int, chat_id: int, username: str | None, lang: str | None = None
+) -> User:
+    """lang: язык по настройке Telegram; записывается, только пока пользователь не выбрал свой."""
     user = await s.get(User, user_id)
     if user is None:
-        user = User(id=user_id, chat_id=chat_id, username=username)
+        user = User(id=user_id, chat_id=chat_id, username=username, lang=lang)
         s.add(user)
-    elif user.chat_id != chat_id or user.username != username:
+    elif user.chat_id != chat_id or user.username != username or (user.lang is None and lang is not None):
         user.chat_id = chat_id
         user.username = username
+        if user.lang is None:
+            user.lang = lang
     else:
         return user  # ничего не поменялось: не пишем в базу на каждое нажатие кнопки
     await s.commit()
@@ -24,6 +29,13 @@ async def upsert_user(s: AsyncSession, user_id: int, chat_id: int, username: str
 
 async def get_user(s: AsyncSession, user_id: int) -> User | None:
     return await s.get(User, user_id)
+
+
+async def set_user_lang(s: AsyncSession, user_id: int, lang: str) -> None:
+    user = await s.get(User, user_id)
+    if user and user.lang != lang:
+        user.lang = lang
+        await s.commit()
 
 
 async def set_daily_time(s: AsyncSession, user_id: int, value: time | None, now: datetime) -> None:

@@ -14,7 +14,7 @@ class Conversion:
     rate: Decimal
     from_ccy: str
     to_ccy: str
-    rate_kind: str  # какой курс применён: «продажи», «покупки» или «» (единый курс)
+    rate_kind: str  # какой курс применён: sale, buy или «» (единый курс)
 
 
 def convert(rate: CurrencyRate, amount: Decimal, direction: str) -> Conversion:
@@ -22,8 +22,8 @@ def convert(rate: CurrencyRate, amount: Decimal, direction: str) -> Conversion:
     direction=sell: меняем валюту на гривны, банк покупает по курсу покупки."""
     single = rate.buy == rate.sale
     if direction == "buy":
-        return Conversion(amount, amount / rate.sale, rate.sale, rate.base_ccy, rate.ccy, "" if single else "продажи")
-    return Conversion(amount, amount * rate.buy, rate.buy, rate.ccy, rate.base_ccy, "" if single else "покупки")
+        return Conversion(amount, amount / rate.sale, rate.sale, rate.base_ccy, rate.ccy, "" if single else "sale")
+    return Conversion(amount, amount * rate.buy, rate.buy, rate.ccy, rate.base_ccy, "" if single else "buy")
 
 
 def parse_amount(text: str) -> Decimal | None:

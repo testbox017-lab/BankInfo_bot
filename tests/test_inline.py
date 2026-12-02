@@ -43,9 +43,10 @@ async def test_inline_closed_for_strangers(env):  # noqa: F811
     assert ans.results == [] and ans.button.start_parameter == "access"
 
 
-async def test_inline_public_bot_shares_cache(env):  # noqa: F811
+async def test_inline_public_bot_answers_personally(env):  # noqa: F811
     _, bot, session, sm = env
     dp = build_dispatcher(FakeProvider(), sm, AccessControl(frozenset({1}), frozenset(), public=True))
     await dp.feed_update(bot, iq("100 usd", STRANGER))
     ans = _answer(session)
-    assert len(ans.results) == 1 and not ans.is_personal
+    # Ответ личный и в открытом режиме: он на языке пользователя
+    assert len(ans.results) == 1 and ans.is_personal
