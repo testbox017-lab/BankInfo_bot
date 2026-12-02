@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import best_alerts, digest_prefs
+from .. import asset_alerts, best_alerts, digest_prefs
 from ..access import AccessControl
 from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
@@ -19,6 +19,7 @@ from ..formatting import ccy_name, rate_str
 from ..i18n import _, get_lang, set_lang
 from ..keyboards import (
     TARGET_RE,
+    AssetAlert,
     BestAlert,
     Nav,
     Settings,
@@ -28,6 +29,9 @@ from ..keyboards import (
     alert_side_menu,
     alert_threshold_menu,
     alerts_menu,
+    asset_code_menu,
+    asset_custom_menu,
+    asset_threshold_menu,
     best_ccy_menu,
     best_side_menu,
     best_threshold_menu,
@@ -45,7 +49,18 @@ from .common import edit
 log = logging.getLogger(__name__)
 
 
+def _cond(a: Alert) -> str:
+    if a.mode == "pct" and a.threshold_pct is not None:
+        return f"±{a.threshold_pct.normalize():f}%"
+    if a.target is not None:
+        return f"{'≥' if a.mode == 'above' else '≤'} {rate_str(a.target)}"
+    return "?"
+
+
 def _alert_label(a: Alert) -> str:
+    if asset_alerts.is_asset(a.kind):
+        unit = "" if a.mode == "pct" else " " + asset_alerts.UNITS[a.kind]
+        return f"{asset_alerts.code_title(a.kind, a.ccy)}, {_cond(a)}{unit}"
     if best_alerts.is_best(a.kind):
         what = _("купить") if a.side == "sale" else _("продать")
         sign = "≤" if a.side == "sale" else "≥"
@@ -53,13 +68,7 @@ def _alert_label(a: Alert) -> str:
         return f"{a.ccy}, ⭐ {best_alerts.title(a.kind)}, {what} {sign} {target}"
     source = Source(a.kind)
     side = "" if source is Source.NBU else ", " + (_("покупка") if a.side == "buy" else _("продажа"))
-    if a.mode == "pct" and a.threshold_pct is not None:
-        cond = f"±{a.threshold_pct.normalize():f}%"
-    elif a.target is not None:
-        cond = f"{'≥' if a.mode == 'above' else '≤'} {rate_str(a.target)}"
-    else:
-        cond = "?"
-    return f"{a.ccy}, {source.title}{side}, {cond}"
+    return f"{a.ccy}, {source.title}{side}, {_cond(a)}"
 
 
 async def _settings_text(session: AsyncSession, user_id: int) -> str:
@@ -286,6 +295,9 @@ async def cb_alert_custom(call: CallbackQuery, callback_data: Settings, provider
 
 async def msg_alert_threshold(message: Message, session: AsyncSession, provider: DataProvider, state: FSMContext) -> None:
     data = await state.get_data()
+    if "asset" in data:
+        await _msg_asset_threshold(message, session, provider, state, data)
+        return
     kind, ccy, side = Source(data["kind"]), data["ccy"], data["side"]
     parsed = parse_threshold(message.text or "")
     if parsed is None:
@@ -319,6 +331,102 @@ async def msg_alert_threshold(message: Message, session: AsyncSession, provider:
         where = _("поднимется до") if mode == "above" else _("опустится до")
         done = _("сообщу один раз, когда {what} {ccy} ({bank}) {where} {rate}.").format(
             what=what, ccy=ccy_name(ccy), bank=kind.title, where=where, rate=rate_str(value))
+    await state.clear()
+    text, kb = await _alerts_view(session, message.from_user.id, _("✅ Готово: {done}").format(done=done) + "\n\n")
+    await message.answer(text, reply_markup=kb)
+
+
+async def _asset_value(call: CallbackQuery, provider: DataProvider, kind: str, code: str) -> Decimal | None:
+    try:
+        values = await asset_alerts.current(provider, kind)
+    except Exception:
+        log.exception("Не удалось получить цены для уведомления (%s)", kind)
+        await call.answer(_(ERROR_TEXT), show_alert=True)
+        return None
+    if code not in values:
+        await call.answer(_("Сейчас нет цены {code}, попробуйте позже.").format(code=code), show_alert=True)
+        return None
+    return values[code]
+
+
+async def save_asset_alert(session: AsyncSession, user_id: int, kind: str, code: str, mode: str, value: Decimal,
+                           current: Decimal) -> str | None:
+    """Сохраняет уведомление о цене; возвращает текст «сообщу…» или None, если порог уже пройден."""
+    what = asset_alerts.code_title(kind, code)
+    unit = asset_alerts.unit(kind)
+    if mode == "pct":
+        await repo.upsert_alert(session, user_id, kind, code, value, current)
+        return _("сообщу, когда {what} отойдёт от {price} {unit} на {pct}%.").format(
+            what=what, price=rate_str(current), unit=unit, pct=_n(value))
+    if (mode == "above" and current >= value) or (mode == "below" and current <= value):
+        return None
+    await repo.upsert_alert(session, user_id, kind, code, None, current, mode=mode, target=value)
+    where = _("поднимется до") if mode == "above" else _("опустится до")
+    return _("сообщу один раз, когда {what} {where} {price} {unit}.").format(
+        what=what, where=where, price=rate_str(value), unit=unit)
+
+
+async def cb_asset(call: CallbackQuery, callback_data: AssetAlert, session: AsyncSession, provider: DataProvider,
+                   state: FSMContext) -> None:
+    """Уведомление о цене металла НБУ или криптовалюты."""
+    d = callback_data
+    if d.step == "code":
+        await edit(call, _("Цену чего отслеживать ({kind})?").format(kind=asset_alerts.kind_title(d.kind)),
+                   asset_code_menu(d.kind))
+        return
+    assert d.code is not None
+    value = await _asset_value(call, provider, d.kind, d.code)
+    if value is None:
+        return
+    what, unit = asset_alerts.code_title(d.kind, d.code), asset_alerts.unit(d.kind)
+    head = _("{what}: сейчас <b>{price}</b> {unit}.").format(what=what, price=rate_str(value), unit=unit)
+    if d.step == "thr":
+        await edit(call, head + "\n\n" + _("«±%»: сообщать о каждом изменении на столько процентов.\n"
+                                            "«≥» / «≤»: сообщить один раз, когда курс дойдёт до порога."),
+                   asset_threshold_menu(d.kind, d.code, value))
+        return
+    if d.step == "custom":
+        await state.set_state(AlertInput.threshold)
+        await state.set_data({"asset": d.kind, "code": d.code})
+        await edit(call, head + "\n\n" + _("Напишите порог сообщением:\n"
+                   "• число, например <code>{example}</code>: сообщу один раз, когда курс дойдёт до него;\n"
+                   "• процент, например <code>1.5%</code>: буду сообщать о каждом изменении на столько.").format(
+                       example=_n(value.quantize(Decimal("0.01")))), asset_custom_menu(d.kind, d.code))
+        return
+    parsed = parse_spec(d.spec or "")
+    if parsed is None:  # проверено в AssetAlert
+        return
+    mode, target = parsed
+    done = await save_asset_alert(session, call.from_user.id, d.kind, d.code, mode, target, value)
+    if done is None:
+        await call.answer(_("Цена уже {price}, выберите другой порог.").format(price=rate_str(value)), show_alert=True)
+        return
+    await _alerts_screen(call, session, _("✅ Готово: {done}").format(done=done) + "\n\n")
+
+
+async def _msg_asset_threshold(message: Message, session: AsyncSession, provider: DataProvider, state: FSMContext,
+                               data: dict) -> None:
+    kind, code = asset_alerts.as_kind(data["asset"]), data["code"]
+    parsed = parse_threshold(message.text or "")
+    if parsed is None:
+        await message.answer(_("Не понял порог. Напишите число, например <code>41.85</code>, или процент, "
+                               "например <code>1.5%</code> (не больше 50%)."), reply_markup=asset_custom_menu(kind, code))
+        return
+    try:
+        current = (await asset_alerts.current(provider, kind)).get(code)
+    except Exception:
+        log.exception("Не удалось получить цены для уведомления (%s)", kind)
+        current = None
+    if current is None:
+        await message.answer(_(ERROR_TEXT))
+        return
+    mode, value = parsed
+    if mode == "level":
+        if value == current:
+            await message.answer(_("Курс уже {rate}, напишите другой порог.").format(rate=rate_str(value)))
+            return
+        mode = "above" if value > current else "below"
+    done = await save_asset_alert(session, message.from_user.id, kind, code, mode, value, current)
     await state.clear()
     text, kb = await _alerts_view(session, message.from_user.id, _("✅ Готово: {done}").format(done=done) + "\n\n")
     await message.answer(text, reply_markup=kb)
@@ -440,6 +548,7 @@ def get_router() -> Router:
     router = Router()
     router.callback_query.register(cb_group_redirect, Settings.filter(), in_group)
     router.callback_query.register(cb_group_redirect, BestAlert.filter(), in_group)
+    router.callback_query.register(cb_group_redirect, AssetAlert.filter(), in_group)
     router.callback_query.register(cb_open, Settings.filter(F.action == "open"))
     router.callback_query.register(cb_daily, Settings.filter(F.action == "daily"))
     router.callback_query.register(cb_daily_set, Settings.filter(F.action == "daily_set"))
@@ -455,6 +564,7 @@ def get_router() -> Router:
     router.message.register(msg_alert_threshold, AlertInput.threshold, F.chat.type == "private",
                             F.text & ~F.text.startswith("/"))
     router.callback_query.register(cb_best, BestAlert.filter())
+    router.callback_query.register(cb_asset, AssetAlert.filter())
     router.callback_query.register(cb_lang, Settings.filter(F.action == "lang"))
     router.callback_query.register(cb_lang_set, Settings.filter(F.action == "lang_set"))
     router.message.register(cmd_settings, Command("settings"), F.chat.type == "private")

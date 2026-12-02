@@ -13,7 +13,7 @@ from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from . import best_alerts, digest_prefs
+from . import asset_alerts, best_alerts, digest_prefs
 from .changes import day_changes
 from .comparison import collect
 from .constants import KYIV
@@ -87,6 +87,20 @@ def best_alert_text(alert: Alert, best: best_alerts.Best) -> str:
     what = what.format(ccy=ccy_name(alert.ccy), kind=kind, rate=rate_str(best.value))
     return (_("⭐ Лучший курс: {what} в {where} (порог {target}).").format(what=what, where=escape(best.where), target=target)
             + "\n" + _("Это уведомление сработало и удалено."))
+
+
+def asset_alert_text(alert: Alert, current: Decimal) -> str:
+    what = asset_alerts.code_title(alert.kind, alert.ccy)
+    unit = asset_alerts.unit(alert.kind)
+    if alert.mode in ("above", "below") and alert.target is not None:
+        up = alert.mode == "above"
+        verb = _("поднялась до") if up else _("опустилась до")
+        return (f"{'📈' if up else '📉'} " + _("{what}: цена {verb} {price} {unit} (порог {target}).").format(
+                    what=what, verb=verb, price=rate_str(current), unit=unit, target=rate_str(alert.target))
+                + "\n" + _("Это уведомление сработало и удалено."))
+    pct = change_pct(alert.baseline, current)
+    return f"{'📈' if pct > 0 else '📉'} " + _("{what}: цена изменилась на {pct}%: {before} → {now} {unit}").format(
+        what=what, pct=money(pct), before=rate_str(alert.baseline), now=rate_str(current), unit=unit)
 
 
 def alert_text(alert: Alert, current: Decimal) -> str:
@@ -277,17 +291,29 @@ async def check_alerts(
         alerts = [a for a in await repo.all_alerts(s) if allowed is None or allowed(a.user_id)]
         current: dict[str, dict[str, CurrencyRate]] = {}
         best: dict[str, dict[tuple[str, str], best_alerts.Best]] = {}
+        assets: dict[str, dict[str, Decimal]] = {}
         now = datetime.now(KYIV)
         for kind in {a.kind for a in alerts}:
             try:
-                if best_alerts.is_best(kind):
+                if asset_alerts.is_asset(kind):
+                    assets[kind] = await asset_alerts.current(provider, kind)
+                elif best_alerts.is_best(kind):
                     best[kind] = await best_alerts.best_rates(provider, kind, best_alerts.CCYS, now)
                 else:
                     current[kind] = {r.ccy: r for r in await provider.rates(Source(kind))}
             except Exception:
                 log.exception("Уведомления: не удалось получить курсы %s", kind)
         for alert in alerts:
-            if best_alerts.is_best(alert.kind):
+            if asset_alerts.is_asset(alert.kind):
+                price = assets.get(alert.kind, {}).get(alert.ccy)
+                if price is None or not alert_triggered(alert, price):
+                    continue
+                value = price
+                one_shot = alert.mode != "pct"
+                with use_lang(alert.user.lang):
+                    text = asset_alert_text(alert, price)
+                    kb = alert_message_menu(alert.kind, None if one_shot else alert.id)
+            elif best_alerts.is_best(alert.kind):
                 found = best.get(alert.kind, {}).get((alert.ccy, alert.side))
                 if found is None or not alert_triggered(alert, found.value):
                     continue
