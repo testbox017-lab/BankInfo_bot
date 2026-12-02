@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     Time,
     UniqueConstraint,
     false,
@@ -34,9 +35,9 @@ class User(Base):
     # Дата (по Киеву) последней отправленной сводки: по ней досылаем пропущенную после перезапуска
     last_daily_sent: Mapped[date | None] = mapped_column(Date)
     # Что класть в сводку: значения Source и «metals» через запятую; None = всё
-    digest_sources: Mapped[str | None] = mapped_column(String(64))
+    digest_sources: Mapped[str | None] = mapped_column(Text)
     # Валюты сводки через запятую; None = DIGEST_CCYS по умолчанию
-    digest_ccys: Mapped[str | None] = mapped_column(String(64))
+    digest_ccys: Mapped[str | None] = mapped_column(Text)
     # Слать только по будням
     digest_weekdays: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

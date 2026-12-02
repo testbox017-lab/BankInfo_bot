@@ -37,6 +37,10 @@ async def with_retry[T](fetch: Callable[[], Awaitable[T]], delay: float | None =
         return await fetch()
 
 
+class EmptyRates(Exception):
+    """Источник ответил, но курсов в ответе нет (например, на странице банка поменялась разметка)."""
+
+
 class DataProvider:
     """Единая точка получения данных для хендлеров, с кэшем."""
 
@@ -44,6 +48,9 @@ class DataProvider:
         self._ttl = cache_ttl
         self._cache = TTLCache(cache_ttl)
         self._session: aiohttp.ClientSession | None = None
+        # Последний непустой ответ каждого источника и когда он пришел (unix time). Нужен, когда
+        # страница банка открылась, но одна из таблиц не разобралась: пустой список не считаем успехом.
+        self._good: dict[Source, tuple[list[CurrencyRate], float | None]] = {}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -61,8 +68,14 @@ class DataProvider:
         return f"privat:{source.value}"
 
     def freshness(self, source: Source) -> datetime | None:
-        """Когда данные источника последний раз успешно пришли от API."""
-        ts = self._cache.fetched_at(self._key(source))
+        """Когда источник последний раз вернул курсы (пустой ответ не в счет).
+
+        У НБУ из того же ответа берутся металлы, поэтому для него время ответа API.
+        """
+        if source is Source.NBU:
+            ts = self._cache.fetched_at(self._key(source))
+        else:
+            ts = self._good[source][1] if source in self._good else None
         return datetime.fromtimestamp(ts, timezone.utc) if ts is not None else None
 
     async def _nbu_payload(self) -> list[dict]:
@@ -70,6 +83,19 @@ class DataProvider:
         return await self._cache.get_or_fetch(self._key(Source.NBU), lambda: with_retry(lambda: nbu.fetch_all(session)))
 
     async def rates(self, source: Source) -> list[CurrencyRate]:
+        """Курсы источника. Пустой ответ: отдаем прошлые курсы (они помечаются устаревшими),
+        а если их нет, бросаем EmptyRates, чтобы сбой был виден в мониторинге."""
+        rates = await self._fetch_rates(source)
+        if rates:
+            self._good[source] = (rates, self._cache.fetched_at(self._key(source)))
+            return rates
+        good = self._good.get(source)
+        if good is None:
+            raise EmptyRates(f"{source.value}: источник не вернул ни одного курса")
+        log.warning("%s: источник вернул пустой список, показываю прошлые курсы", source.value)
+        return good[0]
+
+    async def _fetch_rates(self, source: Source) -> list[CurrencyRate]:
         session = await self._get_session()
         if source is Source.NBU:
             return nbu.parse_rates(await self._nbu_payload())
