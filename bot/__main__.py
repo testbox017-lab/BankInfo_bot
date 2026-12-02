@@ -31,6 +31,7 @@ COMMANDS = [
 ADMIN_COMMANDS = COMMANDS + [
     BotCommand(command="users", description="Пользователи бота"),
     BotCommand(command="status", description="Состояние бота"),
+    BotCommand(command="ping", description="Проверка связи с Telegram, базой и банками"),
     BotCommand(command="ban", description="Заблокировать: /ban ID"),
     BotCommand(command="unban", description="Разблокировать: /unban ID"),
 ]
