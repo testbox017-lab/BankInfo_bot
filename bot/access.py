@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 class Access(CallbackData, prefix="acc"):
     action: Literal["request", "approve", "deny", "list", "revoke", "restore"]
     user_id: int | None = None
+    page: int = 0  # страница кнопок в /users
 
 
 class AccessControl:
@@ -170,9 +171,13 @@ def _recent_line(u) -> str:
     return f"• {stamp}{who.strip() or 'без имени'}, ID <code>{u.id}</code>"
 
 
+# Telegram принимает под сообщением не больше ~100 кнопок: одобренных и заблокированных показываем страницами
+PAGE_SIZE = 10
+
+
 def users_screen(
     users, env_users: frozenset[int], denied=(), public: bool = False, counts: tuple[int, int, int] | None = None,
-    recent=(),
+    recent=(), page: int = 0,
 ) -> tuple[str, InlineKeyboardMarkup]:
     lines = ["<b>Пользователи бота</b>", ""]
     if public:
@@ -183,25 +188,41 @@ def users_screen(
         lines.append("")
     if env_users:
         lines.append("Из ALLOWED_USERS в .env: " + ", ".join(f"<code>{u}</code>" for u in sorted(env_users)))
+    users, denied = list(users), list(denied)
     if users:
-        lines += ["", "Одобрены через запрос (❌ закрыть доступ):"]
+        lines += ["", f"Одобрены через запрос: {len(users)} (❌ закрыть доступ)"]
     elif not public:
         lines += ["", "Одобренных через запрос пока нет."]
     if recent:
         lines += ["", f"<b>Последние подключившиеся</b> (до {RECENT_USERS}, новые сверху):"]
         lines += [_recent_line(u) for u in recent]
     if denied:
-        lines += ["", "Отклонены или отозваны (♻️ вернуть доступ):"]
+        lines += ["", f"Отклонены или заблокированы: {len(denied)} (♻️ вернуть доступ)"]
+    buttons = [(f"❌ {_label(u)}", Access(action="revoke", user_id=u.user_id)) for u in users]
+    buttons += [(f"♻️ {_label(u)}", Access(action="restore", user_id=u.user_id)) for u in denied]
+    pages = max(1, -(-len(buttons) // PAGE_SIZE))
+    page = min(max(page, 0), pages - 1)
+    lines += ["", "Карточка пользователя: <code>/user ID</code>"]
     kb = InlineKeyboardBuilder()
-    for u in users:
-        kb.button(text=f"❌ {_label(u)}"[:60], callback_data=Access(action="revoke", user_id=u.user_id))
-    for u in denied:
-        kb.button(text=f"♻️ {_label(u)}"[:60], callback_data=Access(action="restore", user_id=u.user_id))
-    kb.adjust(1)
+    for text, data in buttons[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]:
+        kb.button(text=text[:60], callback_data=data.model_copy(update={"page": page}))
+    sizes = [1] * len(buttons[page * PAGE_SIZE:(page + 1) * PAGE_SIZE])
+    if pages > 1:
+        nav = 0
+        if page > 0:
+            kb.button(text="◀️", callback_data=Access(action="list", page=page - 1))
+            nav += 1
+        kb.button(text=f"{page + 1} / {pages}", callback_data=Access(action="list", page=page))
+        nav += 1
+        if page < pages - 1:
+            kb.button(text="▶️", callback_data=Access(action="list", page=page + 1))
+            nav += 1
+        sizes.append(nav)
+    kb.adjust(*sizes)
     return "\n".join(lines), kb.as_markup()
 
 
-async def _users(session: AsyncSession, access: "AccessControl") -> tuple[str, InlineKeyboardMarkup]:
+async def _users(session: AsyncSession, access: "AccessControl", page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
     counts = None
     if access.public:
         now = datetime.now(timezone.utc).replace(tzinfo=None)  # created_at в базе без часового пояса, UTC
@@ -212,12 +233,15 @@ async def _users(session: AsyncSession, access: "AccessControl") -> tuple[str, I
         )
     return users_screen(
         await repo.approved_users(session), access.env_users, await repo.denied_users(session), access.public, counts,
-        await repo.recent_users(session, RECENT_USERS),
+        await repo.recent_users(session, RECENT_USERS), page,
     )
 
 
 async def cmd_users(message: Message, session: AsyncSession, access: AccessControl) -> None:
     if not access.is_admin(message.from_user.id):
+        return
+    if message.chat.type != "private":
+        await message.answer("Список пользователей показываю только в личном чате с ботом.")
         return
     text, kb = await _users(session, access)
     await message.answer(text, reply_markup=kb)
@@ -229,9 +253,9 @@ async def cb_admin(
     if not access.is_admin(call.from_user.id):
         await call.answer()
         return
-    action, uid = callback_data.action, callback_data.user_id
+    action, uid, page = callback_data.action, callback_data.user_id, callback_data.page
     if action == "list":
-        text, kb = await _users(session, access)
+        text, kb = await _users(session, access, page)
         await call.message.edit_text(text, reply_markup=kb)
         await call.answer()
         return
@@ -241,7 +265,7 @@ async def cb_admin(
     if action == "revoke":
         await repo.set_access_status(session, uid, "denied")
         access.block(uid)
-        text, kb = await _users(session, access)
+        text, kb = await _users(session, access, page)
         await call.message.edit_text("Доступ закрыт.\n\n" + text, reply_markup=kb)
         await call.answer()
         return
@@ -255,7 +279,7 @@ async def cb_admin(
         await repo.set_access_status(session, uid, "approved")
         access.grant(uid)
         if action == "restore":
-            text, kb = await _users(session, access)
+            text, kb = await _users(session, access, page)
             await call.message.edit_text(f"♻️ Доступ возвращён: {who}\n\n" + text, reply_markup=kb)
         else:
             await call.message.edit_text(f"✅ Доступ открыт: {who}, ID <code>{uid}</code>")
@@ -277,6 +301,49 @@ async def cb_admin(
         await bot.send_message(req.chat_id, note, reply_markup=markup)
     except Exception:
         log.exception("Не удалось сообщить пользователю %s о решении", uid)
+
+
+def user_card(uid: int, user, req, alerts: int, access: AccessControl) -> str:
+    """Карточка для /user ID: кто это, с какого времени, что настроено, есть ли доступ."""
+    lines = [f"<b>Пользователь</b> <code>{uid}</code>"]
+    name = (user.name if user else None) or (req.name if req else None)
+    username = (user.username if user else None) or (req.username if req else None)
+    if name or username:
+        lines.append(escape(name or "") + (f" @{escape(username)}" if username else ""))
+    if user is None:
+        lines.append("В базе нет: боту не писал или удалён (при блокировке запись удаляется).")
+    else:
+        when = user.created_at.replace(tzinfo=timezone.utc).astimezone(KYIV) if user.created_at else None
+        if when:
+            lines.append(f"Пришёл: {when:%d.%m.%Y %H:%M}")
+        lines.append(f"Язык: {user.lang or 'по Telegram'}")
+        lines.append(f"Сводка: {f'в {user.daily_time:%H:%M}' if user.daily_time else 'выключена'}")
+        lines.append(f"Уведомлений о курсе: {alerts}")
+    if access.is_admin(uid):
+        status = "администратор"
+    elif uid in access.blocked:
+        status = "🚫 заблокирован (/unban ID вернёт)"
+    elif access.allowed(uid):
+        status = "✅ есть доступ" + (" (ALLOWED_USERS)" if uid in access.env_users else "")
+    else:
+        status = f"нет доступа ({escape(req.status)})" if req else "нет доступа"
+    lines.append(f"Доступ: {status}")
+    return "\n".join(lines)
+
+
+async def cmd_user(message: Message, command: CommandObject, session: AsyncSession, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    if message.chat.type != "private":
+        await message.answer("Карточку пользователя показываю только в личном чате с ботом.")
+        return
+    uid = _target_id(command)
+    if uid is None:
+        await message.answer("Укажите Telegram ID: <code>/user 123456789</code>. ID видно в /users.")
+        return
+    user = await repo.get_user(session, uid)
+    alerts = len(await repo.list_alerts(session, uid)) if user else 0
+    await message.answer(user_card(uid, user, await repo.get_access(session, uid), alerts, access))
 
 
 def _target_id(command: CommandObject) -> int | None:
@@ -319,6 +386,7 @@ async def cmd_unban(message: Message, command: CommandObject, session: AsyncSess
 def get_router() -> Router:
     router = Router()
     router.message.register(cmd_users, Command("users"))
+    router.message.register(cmd_user, Command("user"))
     router.message.register(cmd_ban, Command("ban"))
     router.message.register(cmd_unban, Command("unban"))
     router.callback_query.register(cb_admin, Access.filter(F.action.in_({"approve", "deny", "list", "revoke", "restore"})))
