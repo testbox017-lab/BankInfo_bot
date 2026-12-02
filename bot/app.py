@@ -6,7 +6,7 @@ from . import access as access_mod
 from .access import AccessControl, AccessMiddleware
 from .handlers import broadcast, charts, common, compare, converter, inline, ping, quick, settings, status
 from .i18n import I18nMiddleware, _
-from .middlewares import ConverterStateReset, DbMiddleware
+from .middlewares import ConverterStateReset, DbMiddleware, Usage
 from .monitoring import AdminNotifier, Health, on_error
 from .throttle import Throttle
 
@@ -31,15 +31,19 @@ def build_dispatcher(
     # Лимит первым: лишние нажатия отсекаются до запросов в БД. Админов не ограничиваем.
     throttle = Throttle(rate_limit_per_min, exempt=frozenset(access.admins)) if rate_limit_per_min > 0 else None
     i18n = I18nMiddleware()
+    usage = Usage()
+    dp["usage"] = usage
     for observer in (dp.message, dp.callback_query):
         observer.outer_middleware(i18n)
         if throttle:
             observer.outer_middleware(throttle)
         observer.outer_middleware(gate)
+        observer.outer_middleware(usage)  # считаем только тех, кого пропустили
         observer.outer_middleware(db)
         observer.outer_middleware(reset)
     # Inline-запросы проверяют доступ сами; здесь только язык
     dp.inline_query.outer_middleware(i18n)
+    dp.inline_query.outer_middleware(usage)
     dp.inline_query.outer_middleware(db)
     dp.include_routers(
         access_mod.get_router(), broadcast.get_router(), status.get_router(), ping.get_router(), common.get_router(), settings.get_router(), charts.get_router(),

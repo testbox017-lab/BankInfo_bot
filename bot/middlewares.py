@@ -1,16 +1,23 @@
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from html import escape
 from typing import Any
 
 from aiogram import BaseMiddleware
-from aiogram.types import CallbackQuery, Chat, Message, TelegramObject, User
+from aiogram.types import CallbackQuery, Chat, InlineQuery, Message, TelegramObject, User
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .db import repo
 from .i18n import detect, set_lang
 
 log = logging.getLogger(__name__)
+
+
+def utcnow() -> datetime:
+    """UTC без часового пояса: так в базе хранятся created_at и last_seen."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def full_name(user: User) -> str:
@@ -47,7 +54,7 @@ class DbMiddleware(BaseMiddleware):
                 if chat.type != "private":
                     chat_id = saved.chat_id if saved else user.id
                 row = await repo.upsert_user(session, user.id, chat_id, user.username, detect(user.language_code),
-                                             full_name(user) or None)
+                                             full_name(user) or None, seen=utcnow())
                 if saved is None:
                     await self._announce(user, session, data)
                 if row.lang:
@@ -68,6 +75,38 @@ class DbMiddleware(BaseMiddleware):
             await notifier.notify("new_user", new_user_text(user, total), force=True)
         except Exception:
             log.warning("Не удалось сообщить админам о новом пользователе %s", user.id, exc_info=True)
+
+
+def usage_key(event: TelegramObject) -> str | None:
+    """Что нажали или вызвали: «/rates», «nav:metals», «set:alerts». Для /stats, без данных пользователя."""
+    if isinstance(event, Message) and event.text and event.text.startswith("/"):
+        return event.text.split()[0].split("@")[0].lower()[:32]
+    if isinstance(event, Message) and event.text:
+        return "текст"
+    if isinstance(event, CallbackQuery) and event.data:
+        return ":".join(event.data.split(":")[:2])[:32]
+    if isinstance(event, InlineQuery):
+        return "inline"
+    return None
+
+
+class Usage(BaseMiddleware):
+    """Счётчик команд и кнопок с запуска бота (в памяти, сбрасывается при перезапуске)."""
+
+    def __init__(self) -> None:
+        self.counts: Counter[str] = Counter()
+        self.since = datetime.now(timezone.utc)
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        key = usage_key(event)
+        if key and (key in self.counts or len(self.counts) < 500):  # чужие команды не раздувают счётчик
+            self.counts[key] += 1
+        return await handler(event, data)
 
 
 class ConverterStateReset(BaseMiddleware):

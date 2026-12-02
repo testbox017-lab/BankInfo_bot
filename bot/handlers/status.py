@@ -1,6 +1,6 @@
 """/status для админов: версия, аптайм, источники, счётчики, последний бэкап."""
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..access import AccessControl
 from ..constants import KYIV
 from ..db import repo
+from ..db.models import User
 from ..monitoring import Health
 from ..services.sources import Source
 
@@ -70,7 +71,79 @@ async def cmd_status(message: Message, access: AccessControl, provider, health: 
     await message.answer(await status_text(provider, health, session, datetime.now(timezone.utc)))
 
 
+# Понятные названия частых кнопок и команд для /stats (остальные показываем как есть)
+USAGE_NAMES = {
+    "nav:rates": "курсы (кнопки)", "nav:menu": "главное меню", "nav:metals": "металлы (кнопка)",
+    "nav:crypto": "криптовалюты (кнопка)", "cmp:": "сравнение банков", "cv:": "конвертер", "ch:": "графики",
+    "set:": "настройки", "bst:": "лучший курс", "aa:": "уведомления о ценах", "текст": "быстрый пересчёт и ввод",
+    "inline": "inline-режим",
+}
+KIND_GROUPS = {"best": "лучший курс", "metal": "металлы", "crypto": "криптовалюты"}
+
+
+def _usage_name(key: str) -> str:
+    if key in USAGE_NAMES:
+        return USAGE_NAMES[key]
+    prefix = key.split(":")[0] + ":"
+    return USAGE_NAMES.get(prefix, key)
+
+
+def _pct(n: int, total: int) -> str:
+    return f"{n} ({round(n * 100 / total)}%)" if total else str(n)
+
+
+async def stats_text(session: AsyncSession, usage, now: datetime) -> str:
+    """now: UTC с часовым поясом."""
+    naive = now.replace(tzinfo=None)  # created_at и last_seen в базе без пояса, UTC
+    counts = await repo.stats(session)
+    total = counts["users"]
+    lines = ["<b>Статистика бота</b>", ""]
+    lines.append(f"Пользователей: {total}, новых за сутки: {await repo.new_users_since(session, naive - timedelta(days=1))}, "
+                 f"за неделю: {await repo.new_users_since(session, naive - timedelta(days=7))}")
+    active = [await repo.active_since(session, naive - timedelta(days=d)) for d in (1, 7, 30)]
+    lines.append(f"Активных за сутки: {active[0]}, за 7 дней: {active[1]}, за 30 дней: {active[2]}")
+    lines.append(f"Со сводкой: {_pct(counts['daily'], total)}")
+    people, kinds = await repo.alert_kinds(session)
+    groups: dict[str, int] = {}
+    for kind, n in kinds:
+        group = "best" if kind.startswith("best_") else kind if kind in KIND_GROUPS else "rates"
+        groups[group] = groups.get(group, 0) + n
+    detail = ", ".join(f"{KIND_GROUPS.get(g, 'курсы банков')} {n}" for g, n in sorted(groups.items(), key=lambda x: -x[1]))
+    lines.append(f"С уведомлениями: {_pct(people, total)}; уведомлений {counts['alerts']}" + (f" ({detail})" if detail else ""))
+    langs = await repo.grouped(session, User.lang)
+    lines.append("Языки: " + ", ".join(f"{lang or 'не выбран'} {n}" for lang, n in langs))
+    favs = [(v, n) for v, n in await repo.grouped(session, User.fav_source) if v]
+    if favs:
+        names = []
+        for v, n in favs[:5]:
+            try:
+                names.append(f"{Source(v).title} {n}")
+            except ValueError:
+                names.append(f"{v} {n}")
+        lines.append("Любимые банки: " + ", ".join(names))
+    if usage is not None and usage.counts:
+        lines += ["", f"<b>Популярное</b> с запуска ({usage.since.astimezone(KYIV):%d.%m %H:%M}):"]
+        merged: dict[str, int] = {}
+        for key, n in usage.counts.items():
+            name = _usage_name(key)
+            merged[name] = merged.get(name, 0) + n
+        for name, n in sorted(merged.items(), key=lambda x: -x[1])[:10]:
+            lines.append(f"• {escape(name)}: {n}")
+    lines += ["", "<i>Активность считается с точностью до часа, с момента обновления бота.</i>"]
+    return "\n".join(lines)
+
+
+async def cmd_stats(message: Message, access: AccessControl, session: AsyncSession, usage=None) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    if message.chat.type != "private":
+        await message.answer("Статистику показываю только в личном чате с ботом.")
+        return
+    await message.answer(await stats_text(session, usage, datetime.now(timezone.utc)))
+
+
 def get_router() -> Router:
     router = Router()
     router.message.register(cmd_status, Command("status"))
+    router.message.register(cmd_stats, Command("stats"))
     return router
