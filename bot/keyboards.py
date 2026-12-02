@@ -7,7 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from pydantic import field_validator, model_validator
 
-from . import best_alerts, digest_prefs
+from . import asset_alerts, best_alerts, digest_prefs
 from .i18n import LANG_NAMES, LANGS, N_, _
 from .services.sources import BANKS, Source, bank_sources, bank_title
 
@@ -149,6 +149,22 @@ class Settings(CallbackData, prefix="set"):
             ok = v is None
         if not ok:
             raise ValueError(f"bad value for {a}")
+        return self
+
+
+class AssetAlert(CallbackData, prefix="aa"):
+    """Уведомление о цене металла или криптовалюты: kind -> код -> порог (готовый или свой)."""
+    step: Literal["code", "thr", "set", "custom"]
+    kind: asset_alerts.AssetKind
+    code: str | None = None
+    spec: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.step != "code" and self.code not in asset_alerts.codes(self.kind):
+            raise ValueError("bad code")
+        if self.step == "set" and (self.spec is None or parse_spec(self.spec) is None):
+            raise ValueError("bad threshold")
         return self
 
 
@@ -312,11 +328,13 @@ def alert_kind_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text=_("⭐ Лучший курс: наличные"), callback_data=BestAlert(step="ccy", kind="best_cash"))
     kb.button(text=_("⭐ Лучший курс: карта"), callback_data=BestAlert(step="ccy", kind="best_card"))
+    kb.button(text=_("🥇 Металлы НБУ"), callback_data=AssetAlert(step="code", kind="metal"))
+    kb.button(text=_("₿ Криптовалюты"), callback_data=AssetAlert(step="code", kind="crypto"))
     for source in Source:
         kb.button(text=source.short, callback_data=Settings(action="alert_kind", value=source.value))
     kb.button(text=_("⬅️ Назад"), callback_data=Settings(action="alerts"))
     n = len(Source)
-    kb.adjust(2, *([2] * (n // 2)), *([1] if n % 2 else []), 1)
+    kb.adjust(2, 2, *([2] * (n // 2)), *([1] if n % 2 else []), 1)
     return kb.as_markup()
 
 
@@ -372,7 +390,16 @@ def alert_side_menu(kind: Source, ccy: str) -> InlineKeyboardMarkup:
 
 
 def target_step(rate: Decimal) -> Decimal:
-    """Шаг «круглых» порогов: для доллара 0.5 грн, для злотого 0.1, для иены 0.001."""
+    """Шаг «круглых» порогов: для доллара 0.5 грн, для злотого 0.1, для иены 0.001;
+    для цен металлов и криптовалют (сотни и тысячи) крупнее."""
+    if rate >= 100000:
+        return Decimal("1000")
+    if rate >= 10000:
+        return Decimal("100")
+    if rate >= 1000:
+        return Decimal("10")
+    if rate >= 100:
+        return Decimal("1")
     if rate >= 30:
         return Decimal("0.5")
     if rate >= 3:
@@ -431,11 +458,46 @@ def alert_custom_menu(kind: Source, ccy: str, side: str) -> InlineKeyboardMarkup
     return kb.as_markup()
 
 
+def asset_code_menu(kind: asset_alerts.AssetKind) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for code in asset_alerts.codes(kind):
+        kb.button(text=asset_alerts.code_title(kind, code), callback_data=AssetAlert(step="thr", kind=kind, code=code))
+    kb.button(text=_("⬅️ Назад"), callback_data=Settings(action="alert_new"))
+    n = len(asset_alerts.codes(kind))
+    kb.adjust(*([2] * (n // 2)), *([1] if n % 2 else []), 1)
+    return kb.as_markup()
+
+
+def asset_threshold_menu(kind: asset_alerts.AssetKind, code: str, value: Decimal) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for t in THRESHOLDS:
+        kb.button(text=f"±{t}%", callback_data=AssetAlert(step="set", kind=kind, code=code, spec=f"p{t}"))
+    above, below = target_presets(value)
+    for v in above:
+        kb.button(text=f"≥ {_fmt(v)}", callback_data=AssetAlert(step="set", kind=kind, code=code, spec=f"a{_fmt(v)}"))
+    for v in below:
+        kb.button(text=f"≤ {_fmt(v)}", callback_data=AssetAlert(step="set", kind=kind, code=code, spec=f"b{_fmt(v)}"))
+    kb.button(text=_("✏️ Свой порог"), callback_data=AssetAlert(step="custom", kind=kind, code=code))
+    kb.button(text=_("⬅️ Назад"), callback_data=AssetAlert(step="code", kind=kind))
+    kb.adjust(4, len(above), len(below), 1, 1)
+    return kb.as_markup()
+
+
+def asset_custom_menu(kind: asset_alerts.AssetKind, code: str) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=_("⬅️ Назад"), callback_data=AssetAlert(step="thr", kind=kind, code=code))
+    return kb.as_markup()
+
+
 def alert_message_menu(kind: Source | str, alert_id: int | None, ccy: str = "USD") -> InlineKeyboardMarkup:
-    """Кнопки под сработавшим уведомлением. kind: источник или best_cash / best_card."""
+    """Кнопки под сработавшим уведомлением. kind: источник, best_cash / best_card или metal / crypto."""
     kb = InlineKeyboardBuilder()
     if isinstance(kind, Source):
         kb.button(text=_("💵 Курсы"), callback_data=Nav(screen="rates", kind=kind.value))
+    elif kind == "metal":
+        kb.button(text=_("🥇 Металлы"), callback_data=Nav(screen="metals"))
+    elif kind == "crypto":
+        kb.button(text=_("₿ Криптовалюты"), callback_data=Nav(screen="crypto"))
     else:
         cmp_ccy = ccy if ccy in COMPARE_CCYS else "USD"
         kb.button(text=_("📊 Сравнение"), callback_data=Cmp(ccy=cmp_ccy, kind=best_alerts.BEST_KINDS[kind]))
