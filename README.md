@@ -177,6 +177,17 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 
 Новая миграция после правки `bot/db/models.py`: скопировать последний файл из `versions/`, поднять номер ревизии и описать изменение через `op.add_column` и т. п.; тест `test_migrations_build_schema_matching_models` проверит, что миграции совпадают с моделями.
 
+**Правило:** миграция только добавляет (столбцы, таблицы, расширяет типы) и ничего не удаляет и не переименовывает в том же релизе. Тогда предыдущая версия бота работает с новой схемой, и откат образа (`./scripts/deploy.sh rollback` или автоматический) безопасен. Удалить ненужный столбец можно следующим релизом, когда код его уже не читает.
+
+**Копия перед миграцией.** Если в деплое есть новые миграции, `scripts/deploy.sh` перед запуском новой версии сохраняет базу в `~/backups/bankinfo/bankinfo-ДАТА-before-ВЕРСИЯ.dump` (старые копии удаляются вместе с обычными бэкапами). Если после отката старая версия не работает с базой, верните копию (текущие данные заменятся):
+
+```bash
+cd ~/BankInfo_bot
+docker compose stop bot
+docker compose exec -T db pg_restore -U bankinfo -d bankinfo --clean --if-exists < ~/backups/bankinfo/bankinfo-ДАТА-before-ВЕРСИЯ.dump
+docker compose start bot
+```
+
 ## 🖥 Развёртывание на сервере (Ubuntu, Hetzner)
 
 Всё запускается в Docker: бот и PostgreSQL в одном `docker-compose.yml`, данные базы лежат в томе `db-data` и переживают перезапуски.

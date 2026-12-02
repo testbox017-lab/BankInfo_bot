@@ -16,6 +16,16 @@ log = logging.getLogger(__name__)
 # НБУ не пишем: у него есть свой архив, берём оттуда
 RECORDED = [s for s in Source if s is not Source.NBU]
 PERIODS = [7, 30, 90, 365]
+# Самый длинный график за год; историю старше храним с запасом и потом удаляем
+KEEP_DAYS = 400
+
+
+async def prune(sessionmaker: async_sessionmaker, now: datetime) -> int:
+    async with sessionmaker() as s:
+        removed = await repo.prune_history(s, now - timedelta(days=KEEP_DAYS))
+    if removed:
+        log.info("История: удалено %s записей старше %s дней", removed, KEEP_DAYS)
+    return removed
 
 
 class HistoryRecorder:
@@ -23,8 +33,18 @@ class HistoryRecorder:
 
     def __init__(self):
         self._last: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}
+        self._loaded = False
+
+    async def _load(self, sessionmaker: async_sessionmaker) -> None:
+        """После перезапуска берём последние значения из базы, иначе каждый деплой писал бы полный набор дублей."""
+        async with sessionmaker() as s:
+            for r in await repo.latest_snapshots(s):
+                self._last[(r.source, r.ccy)] = (r.buy, r.sale)
+        self._loaded = True
 
     async def record(self, sessionmaker: async_sessionmaker, provider: DataProvider, now: datetime) -> int:
+        if not self._loaded:
+            await self._load(sessionmaker)
         rows = []
         for source in RECORDED:
             try:

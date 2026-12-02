@@ -58,7 +58,7 @@ class Alert(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    kind: Mapped[str] = mapped_column(String(16))  # значение Source: cash | cashless | mono | nbu
+    kind: Mapped[str] = mapped_column(String(16))  # значение Source (cash, mono, pumb_card…), не длиннее 16
     ccy: Mapped[str] = mapped_column(String(8))
     side: Mapped[str] = mapped_column(String(4), default="sale", server_default="sale")
     mode: Mapped[str] = mapped_column(String(5), default="pct", server_default="pct")

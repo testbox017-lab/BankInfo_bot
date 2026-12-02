@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from .models import AccessRequest, Alert, RateSnapshot, User
 
@@ -13,9 +13,11 @@ async def upsert_user(s: AsyncSession, user_id: int, chat_id: int, username: str
     if user is None:
         user = User(id=user_id, chat_id=chat_id, username=username)
         s.add(user)
-    else:
+    elif user.chat_id != chat_id or user.username != username:
         user.chat_id = chat_id
         user.username = username
+    else:
+        return user  # ничего не поменялось: не пишем в базу на каждое нажатие кнопки
     await s.commit()
     return user
 
@@ -130,6 +132,36 @@ async def history(s: AsyncSession, source: str, ccy: str, since: datetime) -> li
         .order_by(RateSnapshot.ts)
     )
     return ([before] if before else []) + list(res)
+
+
+async def latest_snapshots(s: AsyncSession) -> list[RateSnapshot]:
+    """Последняя запись истории по каждому источнику и валюте."""
+    last = (
+        select(RateSnapshot.source, RateSnapshot.ccy, func.max(RateSnapshot.ts).label("ts"))
+        .group_by(RateSnapshot.source, RateSnapshot.ccy)
+        .subquery()
+    )
+    res = await s.scalars(
+        select(RateSnapshot).join(
+            last,
+            (RateSnapshot.source == last.c.source) & (RateSnapshot.ccy == last.c.ccy) & (RateSnapshot.ts == last.c.ts),
+        )
+    )
+    return list(res)
+
+
+async def prune_history(s: AsyncSession, before: datetime) -> int:
+    """Удаляет историю старше before, но оставляет по каждой валюте последнюю запись до этой даты:
+    с неё начинается линия графика за самый длинный период."""
+    older = aliased(RateSnapshot)
+    last_before = (
+        select(func.max(older.ts))
+        .where(older.source == RateSnapshot.source, older.ccy == RateSnapshot.ccy, older.ts < before)
+        .scalar_subquery()
+    )
+    res = await s.execute(delete(RateSnapshot).where(RateSnapshot.ts < before, RateSnapshot.ts < last_before))
+    await s.commit()
+    return res.rowcount or 0  # type: ignore[attr-defined]
 
 
 async def first_snapshot_time(s: AsyncSession, source: str) -> datetime | None:
