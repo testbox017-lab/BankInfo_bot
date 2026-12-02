@@ -38,13 +38,20 @@ def rate_str(value: Decimal) -> str:
     return money(value, "0.0001" if abs(value) < 1 else "0.01")
 
 
-def rate_line(r: CurrencyRate) -> str:
+def change_str(delta: Decimal | None) -> str:
+    """«▲0.15», «▼0.0021» или пусто, если курс не изменился или сравнить не с чем."""
+    if delta is None or delta == 0:
+        return ""
+    d = abs(delta)
+    return f" {'▲' if delta > 0 else '▼'}{money(d, '0.01' if d >= Decimal('0.01') else '0.0001')}"
+
+
+def rate_line(r: CurrencyRate, change: Decimal | None = None) -> str:
     flag = FLAGS.get(r.ccy, "💱")
+    head = f"{flag} <b>{escape(r.ccy)}</b> ({_name(r.ccy)})"
     if r.buy == r.sale:
-        return f"{flag} <b>{escape(r.ccy)}</b> ({_name(r.ccy)}): {rate_str(r.sale)} {escape(r.base_ccy)}"
-    return (
-        f"{flag} <b>{escape(r.ccy)}</b> ({_name(r.ccy)}): покупка {rate_str(r.buy)} / продажа {rate_str(r.sale)} {escape(r.base_ccy)}"
-    )
+        return f"{head}: {rate_str(r.sale)} {escape(r.base_ccy)}{change_str(change)}"
+    return f"{head}: покупка {rate_str(r.buy)} / продажа {rate_str(r.sale)} {escape(r.base_ccy)}{change_str(change)}"
 
 
 def _name(ccy: str) -> str:
@@ -79,13 +86,18 @@ def format_rates(
     now: datetime,
     only: list[str] | None = None,
     fetched_at: datetime | None = None,
+    changes: dict[str, Decimal] | None = None,
 ) -> str:
     lines = [f"<b>Курсы: {source.title}</b>", ""]
     if only is not None:
         rates = [r for r in rates if r.ccy in only]
     if not rates:
         lines.append("Банк сейчас не вернул курсы.")
-    lines += [rate_line(r) for r in rates]
+    changes = changes or {}
+    lines += [rate_line(r, changes.get(r.ccy)) for r in rates]
+    if any(changes.get(r.ccy) for r in rates):
+        what = "курса" if source is Source.NBU else "курса продажи"
+        lines += ["", f"<i>▲▼ изменение {what} за сутки</i>"]
     if source is Source.MONO and any(r.buy == r.sale for r in rates):
         lines += ["", "<i>Где одно число, это кросс-курс Монобанка.</i>"]
     lines += ["", freshness_line(now, fetched_at, stale_after(source))]

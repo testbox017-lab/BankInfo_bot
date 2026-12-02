@@ -150,7 +150,7 @@ async def test_settings_flow_creates_alert_and_daily(env):
     await dp.feed_update(bot, cb(Settings(action="daily_set", value="0900").pack()))
     await dp.feed_update(bot, cb(Settings(action="alert_kind", value="cash").pack()))
     assert "USD" in str(session.calls[-2].reply_markup)
-    await dp.feed_update(bot, cb(Settings(action="alert_thr", value="cash|USD|1").pack()))
+    await dp.feed_update(bot, cb(Settings(action="alert_thr", value="cash|USD|sale|p1").pack()))
     assert "Готово" in session.calls[-2].text  # edit, затем answerCallbackQuery
     async with sm() as s:
         user = await repo.get_user(s, 1)

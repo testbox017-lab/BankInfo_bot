@@ -96,6 +96,14 @@ class DataProvider:
             f"nbu:hist:{ccy}:{days}", lambda: with_retry(lambda: nbu.fetch_history(session, ccy, start, today)), ttl=3600
         )
 
+    async def nbu_rates_on(self, day: date) -> list[CurrencyRate]:
+        """Официальные курсы НБУ на прошедшую дату (для «изменение за сутки»), кэш 6 часов."""
+        session = await self._get_session()
+        payload = await self._cache.get_or_fetch(
+            f"nbu:day:{day:%Y%m%d}", lambda: with_retry(lambda: nbu.fetch_all(session, day)), ttl=6 * 3600
+        )
+        return nbu.parse_rates(payload)
+
     async def metals(self) -> list[MetalPrice]:
         return nbu.parse_metals(await self._nbu_payload())
 

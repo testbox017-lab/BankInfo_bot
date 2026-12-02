@@ -5,7 +5,7 @@ import os
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import BotCommand, BotCommandScopeChat
+from aiogram.types import BotCommand, BotCommandScopeChat, InlineKeyboardMarkup
 
 from .access import AccessControl
 from .app import build_dispatcher
@@ -25,6 +25,7 @@ COMMANDS = [
     BotCommand(command="metals", description="Цены на металлы НБУ"),
     BotCommand(command="convert", description="Конвертер валют"),
     BotCommand(command="chart", description="График курса"),
+    BotCommand(command="help", description="Что умеет бот"),
 ]
 ADMIN_COMMANDS = COMMANDS + [
     BotCommand(command="users", description="Пользователи бота"),
@@ -62,8 +63,8 @@ async def main() -> None:
     access = AccessControl(config.allowed_users, config.admin_ids, config.public)
     await access.load(sessionmaker)
 
-    async def send(chat_id: int, text: str) -> None:
-        await bot.send_message(chat_id, text)
+    async def send(chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
+        await bot.send_message(chat_id, text, reply_markup=reply_markup)
 
     notifier = AdminNotifier(access.admins, send)
     health = Health(hc_url=os.getenv("HC_URL", "").strip())

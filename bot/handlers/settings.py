@@ -6,19 +6,24 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import digest_prefs
 from ..access import AccessControl
 from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
+from ..db.models import Alert
 from ..formatting import ccy_name, rate_str
 from ..keyboards import (
     Settings,
     alert_ccy_menu,
     alert_kind_menu,
+    alert_side_menu,
     alert_threshold_menu,
     alerts_menu,
     daily_menu,
+    parse_spec,
     settings_menu,
 )
+from ..notifications import side_word
 from ..services.provider import DataProvider
 from ..services.sources import Source
 from .common import edit
@@ -26,8 +31,16 @@ from .common import edit
 log = logging.getLogger(__name__)
 
 
-def _alert_label(kind: str, ccy: str, pct: Decimal) -> str:
-    return f"{ccy_name(ccy)}, {Source(kind).title}, ±{pct.normalize():f}%"
+def _alert_label(a: Alert) -> str:
+    source = Source(a.kind)
+    side = "" if source is Source.NBU else (", покупка" if a.side == "buy" else ", продажа")
+    if a.mode == "pct" and a.threshold_pct is not None:
+        cond = f"±{a.threshold_pct.normalize():f}%"
+    elif a.target is not None:
+        cond = f"{'≥' if a.mode == 'above' else '≤'} {rate_str(a.target)}"
+    else:
+        cond = "?"
+    return f"{a.ccy}, {source.title}{side}, {cond}"
 
 
 async def _settings_text(session: AsyncSession, user_id: int) -> str:
@@ -44,11 +57,13 @@ async def _settings_text(session: AsyncSession, user_id: int) -> str:
 async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str = "") -> None:
     alerts = await repo.list_alerts(session, call.from_user.id)
     if alerts:
-        lines = [_alert_label(a.kind, a.ccy, a.threshold_pct) for a in alerts]
-        body = "Пришлю сообщение, когда курс продажи (у НБУ официальный курс) изменится на заданный процент. Нажмите на уведомление, чтобы удалить его.\n\n" + "\n".join(f"• {line}" for line in lines)
+        lines = [_alert_label(a) for a in alerts]
+        body = ("«±%»: пришлю сообщение при каждом изменении курса на столько процентов.\n"
+                "«≥» и «≤»: пришлю один раз, когда курс дойдёт до порога.\n"
+                "Нажмите на уведомление, чтобы удалить его.\n\n" + "\n".join(f"• {line}" for line in lines))
     else:
-        body = "Уведомлений пока нет. Добавьте первое: выберите банк, валюту и порог в процентах."
-    kb = alerts_menu([(a.id, _alert_label(a.kind, a.ccy, a.threshold_pct)) for a in alerts])
+        body = "Уведомлений пока нет. Добавьте первое: выберите банк, валюту и порог."
+    kb = alerts_menu([(a.id, _alert_label(a)) for a in alerts])
     await edit(call, prefix + "<b>Уведомления о курсе</b>\n\n" + body, kb)
 
 
@@ -56,15 +71,53 @@ async def cb_open(call: CallbackQuery, session: AsyncSession, access: AccessCont
     await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
 
-async def cb_daily(call: CallbackQuery) -> None:
-    await edit(call, "Во сколько присылать ежедневную сводку (время киевское)?", daily_menu())
+async def _daily_screen(call: CallbackQuery, session: AsyncSession, prefix: str = "") -> None:
+    user = await repo.get_user(session, call.from_user.id)
+    sources = digest_prefs.sources_of(user.digest_sources if user else None)
+    ccys = digest_prefs.ccys_of(user.digest_ccys if user else None)
+    weekdays = bool(user and user.digest_weekdays)
+    when = f"в {user.daily_time:%H:%M}" if user and user.daily_time else "выключена"
+    days = "по будням" if weekdays else "каждый день"
+    text = (
+        f"{prefix}<b>Ежедневная сводка</b>: {when}, {days}\n"
+        f"В сводке: {', '.join(digest_prefs.SOURCE_TITLES[k] for k in sources)}\n"
+        f"Валюты: {', '.join(ccys)}\n\n"
+        "Время (киевское) выбирается в первых рядах кнопок, ниже можно убрать лишнее из сводки."
+    )
+    await edit(call, text, daily_menu(sources, ccys, weekdays))
 
 
-async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession, access: AccessControl) -> None:
+async def cb_daily(call: CallbackQuery, session: AsyncSession) -> None:
+    await _daily_screen(call, session)
+
+
+async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
     raw = callback_data.value or "off"  # формат проверен в Settings: "off" или "HHMM"
     value = None if raw == "off" else time(int(raw[:2]), int(raw[2:]))
     await repo.set_daily_time(session, call.from_user.id, value, datetime.now(KYIV))
-    await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
+    await _daily_screen(call, session, "✅ Сохранено.\n\n")
+
+
+async def cb_digest_toggle(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
+    user = await repo.get_user(session, call.from_user.id)
+    if user is None:
+        await call.answer()
+        return
+    item = callback_data.value or ""
+    if callback_data.action == "dg_wd":
+        await repo.update_digest(session, user.id, digest_weekdays=not user.digest_weekdays)
+    else:
+        is_src = callback_data.action == "dg_src"
+        allowed = digest_prefs.SOURCE_KEYS if is_src else digest_prefs.CCY_OPTIONS
+        default = digest_prefs.DEFAULT_SOURCES if is_src else digest_prefs.DEFAULT_CCYS
+        current = digest_prefs.sources_of(user.digest_sources) if is_src else digest_prefs.ccys_of(user.digest_ccys)
+        new = digest_prefs.toggle(current, item, allowed)
+        if new is None:
+            await call.answer("Хотя бы один пункт должен остаться.", show_alert=True)
+            return
+        field = "digest_sources" if is_src else "digest_ccys"
+        await repo.update_digest(session, user.id, **{field: digest_prefs.dump(new, default)})
+    await _daily_screen(call, session)
 
 
 async def cb_alerts(call: CallbackQuery, session: AsyncSession) -> None:
@@ -91,32 +144,74 @@ async def cb_alert_kind(call: CallbackQuery, callback_data: Settings, provider: 
     await edit(call, f"Какую валюту отслеживать ({kind.title})?", alert_ccy_menu(kind, currencies))
 
 
-async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings) -> None:
-    kind, ccy = (callback_data.value or "").split("|")
-    await edit(call, f"При каком изменении курса {ccy_name(ccy)} присылать уведомление?",
-               alert_threshold_menu(Source(kind), ccy))
-
-
-async def cb_alert_thr(
-    call: CallbackQuery, callback_data: Settings, session: AsyncSession, provider: DataProvider
-) -> None:
-    kind_raw, ccy, pct_raw = (callback_data.value or "").split("|")
+async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings, provider: DataProvider) -> None:
+    kind_raw, ccy = (callback_data.value or "").split("|")
     kind = Source(kind_raw)
+    if kind is Source.NBU:  # у НБУ один курс, выбирать нечего
+        await _threshold_screen(call, provider, kind, ccy, "sale")
+        return
+    await edit(call, f"Какой курс {ccy_name(ccy)} ({kind.title}) отслеживать?", alert_side_menu(kind, ccy))
+
+
+async def cb_alert_side(call: CallbackQuery, callback_data: Settings, provider: DataProvider) -> None:
+    kind_raw, ccy, side = (callback_data.value or "").split("|")
+    await _threshold_screen(call, provider, Source(kind_raw), ccy, side)
+
+
+async def _current(call: CallbackQuery, provider: DataProvider, kind: Source, ccy: str, side: str) -> Decimal | None:
     try:
         rates = {r.ccy: r for r in await provider.rates(kind)}
     except Exception:
         log.exception("Не удалось получить курс для уведомления")
         await call.answer(ERROR_TEXT, show_alert=True)
-        return
+        return None
     if ccy not in rates:
         await call.answer("Банк больше не отдаёт курс этой валюты.", show_alert=True)
+        return None
+    return rates[ccy].buy if side == "buy" else rates[ccy].sale
+
+
+async def _threshold_screen(call: CallbackQuery, provider: DataProvider, kind: Source, ccy: str, side: str) -> None:
+    rate = await _current(call, provider, kind, ccy, side)
+    if rate is None:
         return
-    baseline = rates[ccy].sale
-    await repo.upsert_alert(session, call.from_user.id, kind.value, ccy, Decimal(pct_raw), baseline)
-    await _alerts_screen(
-        call, session,
-        f"✅ Готово: сообщу, когда курс {ccy_name(ccy)} ({kind.title}) отойдёт от {rate_str(baseline)} на {pct_raw}%.\n\n",
-    )
+    what = side_word(kind, side)
+    text = (f"{ccy_name(ccy)}, {kind.title}: {what} сейчас <b>{rate_str(rate)}</b> UAH.\n\n"
+            "«±%»: сообщать о каждом изменении на столько процентов.\n"
+            "«≥» / «≤»: сообщить один раз, когда курс дойдёт до порога.")
+    await edit(call, text, alert_threshold_menu(kind, ccy, side, rate))
+
+
+async def cb_alert_thr(
+    call: CallbackQuery, callback_data: Settings, session: AsyncSession, provider: DataProvider
+) -> None:
+    kind_raw, ccy, side, spec = (callback_data.value or "").split("|")
+    kind = Source(kind_raw)
+    parsed = parse_spec(spec)
+    if parsed is None:  # проверено в Settings, сюда не попадём
+        return
+    mode, value = parsed
+    current = await _current(call, provider, kind, ccy, side)
+    if current is None:
+        return
+    what = side_word(kind, side)
+    if mode == "pct":
+        await repo.upsert_alert(session, call.from_user.id, kind.value, ccy, value, current, side=side)
+        done = f"сообщу, когда {what} {ccy_name(ccy)} ({kind.title}) отойдёт от {rate_str(current)} на {_n(value)}%."
+    else:
+        if (mode == "above" and current >= value) or (mode == "below" and current <= value):
+            await call.answer(f"Курс уже {'выше' if mode == 'above' else 'ниже'} {rate_str(value)}, выберите другой порог.",
+                              show_alert=True)
+            return
+        await repo.upsert_alert(session, call.from_user.id, kind.value, ccy, None, current,
+                                side=side, mode=mode, target=value)
+        where = "поднимется до" if mode == "above" else "опустится до"
+        done = f"сообщу один раз, когда {what} {ccy_name(ccy)} ({kind.title}) {where} {rate_str(value)}."
+    await _alerts_screen(call, session, f"✅ Готово: {done}\n\n")
+
+
+def _n(v: Decimal) -> str:
+    return format(v.normalize(), "f")
 
 
 def get_router() -> Router:
@@ -124,10 +219,12 @@ def get_router() -> Router:
     router.callback_query.register(cb_open, Settings.filter(F.action == "open"))
     router.callback_query.register(cb_daily, Settings.filter(F.action == "daily"))
     router.callback_query.register(cb_daily_set, Settings.filter(F.action == "daily_set"))
+    router.callback_query.register(cb_digest_toggle, Settings.filter(F.action.in_({"dg_src", "dg_ccy", "dg_wd"})))
     router.callback_query.register(cb_alerts, Settings.filter(F.action == "alerts"))
     router.callback_query.register(cb_alert_del, Settings.filter(F.action == "alert_del"))
     router.callback_query.register(cb_alert_new, Settings.filter(F.action == "alert_new"))
     router.callback_query.register(cb_alert_kind, Settings.filter(F.action == "alert_kind"))
     router.callback_query.register(cb_alert_ccy, Settings.filter(F.action == "alert_ccy"))
+    router.callback_query.register(cb_alert_side, Settings.filter(F.action == "alert_side"))
     router.callback_query.register(cb_alert_thr, Settings.filter(F.action == "alert_thr"))
     return router

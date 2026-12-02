@@ -5,23 +5,30 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from decimal import Decimal
 from html import escape
+from typing import Protocol
 
 from aiogram.exceptions import TelegramForbiddenError
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from aiogram.types import InlineKeyboardMarkup
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from . import digest_prefs
+from .changes import day_changes
 from .comparison import collect
 from .constants import KYIV
 from .db import repo
 from .db.models import Alert
 from .formatting import FLAGS, best_of, ccy_name, format_metals, format_rates, money, rate_str
 from .history import HistoryRecorder
+from .keyboards import alert_message_menu
 from .monitoring import AdminNotifier, Health, check_sources
+from .services.models import CurrencyRate
 from .services.provider import DataProvider
 from .services.sources import BANK_TITLES, Source
 
 log = logging.getLogger(__name__)
 
-Send = Callable[[int, str], Awaitable[None]]
+class Send(Protocol):
+    def __call__(self, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> Awaitable[None]: ...
 
 
 def change_pct(baseline: Decimal, current: Decimal) -> Decimal:
@@ -31,25 +38,40 @@ def change_pct(baseline: Decimal, current: Decimal) -> Decimal:
 
 
 def alert_triggered(alert: Alert, current: Decimal) -> bool:
-    return abs(change_pct(alert.baseline, current)) >= alert.threshold_pct
+    if alert.mode == "above":
+        return alert.target is not None and current >= alert.target
+    if alert.mode == "below":
+        return alert.target is not None and current <= alert.target
+    return alert.threshold_pct is not None and abs(change_pct(alert.baseline, current)) >= alert.threshold_pct
+
+
+def side_word(source: Source, side: str) -> str:
+    if source is Source.NBU:
+        return "курс"
+    return "покупка" if side == "buy" else "продажа"
 
 
 def alert_text(alert: Alert, current: Decimal) -> str:
+    source = Source(alert.kind)
+    what = side_word(source, alert.side)
+    head = f"<b>{ccy_name(alert.ccy)}</b>, {source.title}"
+    if alert.mode in ("above", "below") and alert.target is not None:
+        arrow, verb = ("📈", "поднялась до") if alert.mode == "above" else ("📉", "опустилась до")
+        if what == "курс":
+            verb = verb.replace("лась", "лся")
+        return (f"{arrow} {head}: {what} {verb} {rate_str(current)} UAH "
+                f"(порог {rate_str(alert.target)}).\nЭто уведомление сработало и удалено.")
     pct = change_pct(alert.baseline, current)
     arrow = "📈" if pct > 0 else "📉"
-    source = Source(alert.kind)
-    what = "курс" if source is Source.NBU else "продажа"
     return (
-        f"{arrow} <b>{ccy_name(alert.ccy)}</b>, {source.title}: изменился на "
+        f"{arrow} {head}: изменился на "
         f"{money(pct)}%: {what} {rate_str(alert.baseline)} → {rate_str(current)} UAH"
     )
 
 
-# В ежедневной сводке только основные валюты, иначе сообщение слишком длинное
-DIGEST_CCYS = ["USD", "EUR", "PLN", "GBP"]
-# Полные списки только по основным источникам; остальные банки в сводке строкой «где выгоднее»
+DIGEST_CCYS = digest_prefs.DEFAULT_CCYS
+# Блок «где выгоднее» в сводке: по всем банкам, только основные валюты
 BEST_CCYS = ["USD", "EUR"]
-DIGEST_SOURCES = [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS, Source.MONO, Source.NBU]
 
 
 def _fetched_at(provider, source: Source) -> datetime | None:
@@ -78,24 +100,40 @@ def _bank_names(sources: list[Source]) -> str:
     return ", ".join(BANK_TITLES[s.bank] for s in sources)
 
 
-async def build_digest(provider: DataProvider, now: datetime) -> str:
+async def build_digest(
+    provider: DataProvider,
+    now: datetime,
+    session: AsyncSession | None = None,
+    sources: list[str] | None = None,
+    ccys: list[str] | None = None,
+) -> str:
+    """sources: значения Source, «best» и «metals» (None = по умолчанию); ccys: валюты (None = основные)."""
+    wanted = set(sources or digest_prefs.DEFAULT_SOURCES)
+    only = ccys or DIGEST_CCYS
     parts = []
-    for source in DIGEST_SOURCES:
+    for source in Source:
+        if source.value not in wanted:
+            continue
         try:
             rates = await provider.rates(source)
-            parts.append(format_rates(rates, source, now, only=DIGEST_CCYS, fetched_at=_fetched_at(provider, source)))
+            changes = await day_changes(provider, session, source, rates, now)
+            parts.append(format_rates(
+                rates, source, now, only=only, fetched_at=_fetched_at(provider, source), changes=changes
+            ))
         except Exception:
             log.exception("Дайджест: не удалось получить курсы %s", source.value)
-    try:
-        if best := await best_block(provider, now):
-            parts.append(best)
-    except Exception:
-        log.exception("Дайджест: не удалось сравнить банки")
-    try:
-        metals = await provider.metals()
-        parts.append(format_metals(metals, now, _fetched_at(provider, Source.NBU)))
-    except Exception:
-        log.exception("Дайджест: не удалось получить металлы")
+    if digest_prefs.BEST in wanted:
+        try:
+            if best := await best_block(provider, now):
+                parts.append(best)
+        except Exception:
+            log.exception("Дайджест: не удалось сравнить банки")
+    if digest_prefs.METALS in wanted:
+        try:
+            metals = await provider.metals()
+            parts.append(format_metals(metals, now, _fetched_at(provider, Source.NBU)))
+        except Exception:
+            log.exception("Дайджест: не удалось получить металлы")
     if not parts:
         return "Не удалось получить данные для ежедневной рассылки."
     return "☀️ <b>Ежедневная сводка</b>\n\n" + "\n\n".join(parts)
@@ -109,11 +147,18 @@ async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, s
             return 0
         # Помечаем до отправки: если бот упадёт посреди рассылки, второй раз не пришлём
         await repo.mark_daily_sent(s, [u.id for u in users], now.date())
-    text = await build_digest(provider, now)
+        # Одинаковые настройки -> один текст (курсы всё равно из кэша)
+        texts: dict[tuple[tuple[str, ...], tuple[str, ...]], str] = {}
+        plan = []
+        for user in users:
+            key = (tuple(digest_prefs.sources_of(user.digest_sources)), tuple(digest_prefs.ccys_of(user.digest_ccys)))
+            if key not in texts:
+                texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
+            plan.append((user.chat_id, texts[key]))
     blocked = []
-    for user in users:
-        if not await _safe_send(send, user.chat_id, text):
-            blocked.append(user.chat_id)
+    for chat_id, text in plan:
+        if not await _safe_send(send, chat_id, text):
+            blocked.append(chat_id)
     await _disable_blocked(sessionmaker, blocked)
     return len(users)
 
@@ -123,29 +168,37 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
     blocked: list[int] = []
     async with sessionmaker() as s:
         alerts = await repo.all_alerts(s)
-        current: dict[str, dict[str, Decimal]] = {}
+        current: dict[str, dict[str, CurrencyRate]] = {}
         for kind in {a.kind for a in alerts}:
             try:
-                current[kind] = {r.ccy: r.sale for r in await provider.rates(Source(kind))}
+                current[kind] = {r.ccy: r for r in await provider.rates(Source(kind))}
             except Exception:
                 log.exception("Уведомления: не удалось получить курсы %s", kind)
         for alert in alerts:
-            value = current.get(alert.kind, {}).get(alert.ccy)
-            if value is None or not alert_triggered(alert, value):
+            rate = current.get(alert.kind, {}).get(alert.ccy)
+            if rate is None:
                 continue
-            if not await _safe_send(send, alert.user.chat_id, alert_text(alert, value)):
+            value = rate.buy if alert.side == "buy" else rate.sale
+            if not alert_triggered(alert, value):
+                continue
+            one_shot = alert.mode != "pct"
+            kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
+            if not await _safe_send(send, alert.user.chat_id, alert_text(alert, value), kb):
                 blocked.append(alert.user.chat_id)
-            alert.baseline = value  # следующий порог считаем от нового значения
+            if one_shot:
+                await s.delete(alert)
+            else:
+                alert.baseline = value  # следующий порог считаем от нового значения
             sent += 1
         await s.commit()
     await _disable_blocked(sessionmaker, blocked)
     return sent
 
 
-async def _safe_send(send: Send, chat_id: int, text: str) -> bool:
+async def _safe_send(send: Send, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
     """False, только если пользователь заблокировал бота; прочие ошибки логируем."""
     try:
-        await send(chat_id, text)
+        await send(chat_id, text, reply_markup) if reply_markup else await send(chat_id, text)
     except TelegramForbiddenError:
         log.info("Чат %s заблокировал бота", chat_id)
         return False

@@ -11,6 +11,8 @@ from bot.db.models import Base
 from bot.keyboards import (
     alert_ccy_menu,
     alert_kind_menu,
+    alert_message_menu,
+    alert_side_menu,
     alert_threshold_menu,
     alerts_menu,
     chart_menu,
@@ -56,9 +58,11 @@ async def sm():
 class Outbox:
     def __init__(self):
         self.messages = []
+        self.markups = []
 
-    async def __call__(self, chat_id, text):
+    async def __call__(self, chat_id, text, reply_markup=None):
         self.messages.append((chat_id, text))
+        self.markups.append(reply_markup)
 
 
 async def test_daily_sent_only_at_chosen_time(sm):
@@ -120,7 +124,9 @@ def test_callback_data_fits_telegram_limit():
            chart_menu(Source.PRIVAT_CASHLESS, "USD", 365, ["USD", "EUR", "PLN", "GBP", "CHF", "CZK"]),
            converter_menu(Source.PRIVAT_CASHLESS, "USD", "sell", ["USD", "EUR", "PLN", "GBP", "CHF", "CZK"]),
            alert_ccy_menu(Source.PRIVAT_CASHLESS, ["USD", "EUR", "PLN", "GBP"]),
-           alert_threshold_menu(Source.PRIVAT_CASHLESS, "USD")]
+           alert_threshold_menu(Source.PRIVAT_CASHLESS, "USD", "sale", Decimal("41.85")),
+           alert_threshold_menu(Source.PRIVAT_CASHLESS, "JPY", "buy", Decimal("0.2781")),
+           alert_side_menu(Source.PRIVAT_CASHLESS, "USD"), alert_message_menu(Source.PRIVAT_CASHLESS, 10**9)]
     for kb in kbs:
         for row in kb.inline_keyboard:
             for btn in row:

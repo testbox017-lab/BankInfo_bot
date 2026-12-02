@@ -1,4 +1,5 @@
 import re
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Literal
 
 from aiogram.filters.callback_data import CallbackData
@@ -6,6 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from pydantic import field_validator, model_validator
 
+from . import digest_prefs
 from .services.sources import BANKS, Source, bank_sources
 
 # Callback-данные приходят от клиента, поэтому проверяем каждое поле: кнопка с неожиданными
@@ -102,7 +104,10 @@ class Chart(CallbackData, prefix="ch"):
 
 
 class Settings(CallbackData, prefix="set"):
-    action: Literal["open", "daily", "daily_set", "alerts", "alert_del", "alert_new", "alert_kind", "alert_ccy", "alert_thr"]
+    action: Literal[
+        "open", "daily", "daily_set", "alerts", "alert_del", "alert_new", "alert_kind", "alert_ccy", "alert_side",
+        "alert_thr", "dg_src", "dg_ccy", "dg_wd",
+    ]
     value: str | None = None
 
     @model_validator(mode="after")
@@ -110,6 +115,10 @@ class Settings(CallbackData, prefix="set"):
         v, a = self.value, self.action
         if a == "daily_set":
             ok = v == "off" or v in {t.replace(":", "") for t in DAILY_TIMES}
+        elif a == "dg_src":
+            ok = v in digest_prefs.SOURCE_KEYS
+        elif a == "dg_ccy":
+            ok = v in digest_prefs.CCY_OPTIONS
         elif a == "alert_del":
             ok = v is not None and v.isdigit()
         elif a == "alert_kind":
@@ -117,15 +126,36 @@ class Settings(CallbackData, prefix="set"):
         elif a == "alert_ccy":
             parts = (v or "").split("|")
             ok = len(parts) == 2 and parts[0] in SOURCE_VALUES and bool(CCY_RE.match(parts[1]))
-        elif a == "alert_thr":
+        elif a == "alert_side":
             parts = (v or "").split("|")
             ok = (len(parts) == 3 and parts[0] in SOURCE_VALUES and bool(CCY_RE.match(parts[1]))
-                  and parts[2] in THRESHOLDS)
+                  and parts[2] in SIDES)
+        elif a == "alert_thr":
+            parts = (v or "").split("|")
+            ok = (len(parts) == 4 and parts[0] in SOURCE_VALUES and bool(CCY_RE.match(parts[1]))
+                  and parts[2] in SIDES and parse_spec(parts[3]) is not None)
         else:
             ok = v is None
         if not ok:
             raise ValueError(f"bad value for {a}")
         return self
+
+
+SIDES = ("sale", "buy")
+TARGET_RE = re.compile(r"^\d{1,6}(\.\d{1,5})?$")
+
+
+def parse_spec(spec: str) -> tuple[str, Decimal] | None:
+    """Порог с кнопки: «p1» (±1%), «a42.5» (выше 42.5), «b41» (ниже 41). None, если формат чужой."""
+    mode = {"p": "pct", "a": "above", "b": "below"}.get(spec[:1])
+    value = spec[1:]
+    if mode is None or not TARGET_RE.match(value):
+        return None
+    if mode == "pct" and value not in THRESHOLDS:
+        return None
+    if Decimal(value) <= 0:
+        return None
+    return mode, Decimal(value)
 
 
 DAILY_TIMES = ["07:00", "08:00", "09:00", "10:00", "12:00", "18:00", "20:00", "22:00"]
@@ -188,13 +218,28 @@ def settings_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def daily_menu() -> InlineKeyboardMarkup:
+def _rows(n: int, width: int) -> list[int]:
+    return [width] * (n // width) + ([n % width] if n % width else [])
+
+
+def daily_menu(sources: list[str] | None = None, ccys: list[str] | None = None, weekdays: bool = False) -> InlineKeyboardMarkup:
+    """Время сводки, что в неё класть и по каким дням."""
+    sources = digest_prefs.DEFAULT_SOURCES if sources is None else sources
+    ccys = digest_prefs.DEFAULT_CCYS if ccys is None else ccys
     kb = InlineKeyboardBuilder()
     for t in DAILY_TIMES:
         kb.button(text=t, callback_data=Settings(action="daily_set", value=t.replace(":", "")))
     kb.button(text="🚫 Выключить", callback_data=Settings(action="daily_set", value="off"))
+    for key in digest_prefs.SOURCE_KEYS:
+        mark = "✅" if key in sources else "▫️"
+        kb.button(text=f"{mark} {digest_prefs.SOURCE_TITLES[key]}", callback_data=Settings(action="dg_src", value=key))
+    for ccy in digest_prefs.CCY_OPTIONS:
+        mark = "✅" if ccy in ccys else "▫️"
+        kb.button(text=f"{mark} {ccy}", callback_data=Settings(action="dg_ccy", value=ccy))
+    kb.button(text=("✅" if weekdays else "▫️") + " Только по будням", callback_data=Settings(action="dg_wd"))
     kb.button(text="⬅️ Назад", callback_data=Settings(action="open"))
-    kb.adjust(4, 4, 1, 1)
+    n_src, n_ccy = len(digest_prefs.SOURCE_KEYS), len(digest_prefs.CCY_OPTIONS)
+    kb.adjust(4, 4, 1, *_rows(n_src, 3), *_rows(n_ccy, 3), 1, 1)
     return kb.as_markup()
 
 
@@ -228,12 +273,72 @@ def alert_ccy_menu(kind: Source, currencies: list[str]) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def alert_threshold_menu(kind: Source, ccy: str) -> InlineKeyboardMarkup:
+def alert_side_menu(kind: Source, ccy: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    for t in THRESHOLDS:
-        kb.button(text=f"{t}%", callback_data=Settings(action="alert_thr", value=f"{kind.value}|{ccy}|{t}"))
+    kb.button(text="Продажа (вы покупаете валюту)", callback_data=Settings(action="alert_side", value=f"{kind.value}|{ccy}|sale"))
+    kb.button(text="Покупка (вы продаёте валюту)", callback_data=Settings(action="alert_side", value=f"{kind.value}|{ccy}|buy"))
     kb.button(text="⬅️ Назад", callback_data=Settings(action="alert_kind", value=kind.value))
-    kb.adjust(4, 1)
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def target_step(rate: Decimal) -> Decimal:
+    """Шаг «круглых» порогов: для доллара 0.5 грн, для злотого 0.1, для иены 0.001."""
+    if rate >= 30:
+        return Decimal("0.5")
+    if rate >= 3:
+        return Decimal("0.1")
+    if rate >= Decimal("0.3"):
+        return Decimal("0.01")
+    return Decimal("0.001")
+
+
+def target_presets(rate: Decimal) -> tuple[list[Decimal], list[Decimal]]:
+    """Три круглых порога выше текущего курса и три ниже."""
+    step = target_step(rate)
+    up = (rate / step).to_integral_value(ROUND_CEILING) * step
+    if up == rate:
+        up += step
+    down = (rate / step).to_integral_value(ROUND_FLOOR) * step
+    if down == rate:
+        down -= step
+    above = [up + step * i for i in range(3)]
+    below = [d for d in (down - step * i for i in range(3)) if d > 0]
+    return above, below
+
+
+def _fmt(v: Decimal) -> str:
+    return format(v.normalize(), "f")
+
+
+def alert_threshold_menu(kind: Source, ccy: str, side: str = "sale", rate: Decimal | None = None) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    base = f"{kind.value}|{ccy}|{side}|"
+    for t in THRESHOLDS:
+        kb.button(text=f"±{t}%", callback_data=Settings(action="alert_thr", value=f"{base}p{t}"))
+    sizes = [4]
+    if rate is not None:
+        above, below = target_presets(rate)
+        for v in above:
+            kb.button(text=f"≥ {_fmt(v)}", callback_data=Settings(action="alert_thr", value=f"{base}a{_fmt(v)}"))
+        for v in below:
+            kb.button(text=f"≤ {_fmt(v)}", callback_data=Settings(action="alert_thr", value=f"{base}b{_fmt(v)}"))
+        sizes += [len(above), len(below)]
+    back = (Settings(action="alert_kind", value=kind.value) if kind is Source.NBU
+            else Settings(action="alert_ccy", value=f"{kind.value}|{ccy}"))
+    kb.button(text="⬅️ Назад", callback_data=back)
+    kb.adjust(*sizes, 1)
+    return kb.as_markup()
+
+
+def alert_message_menu(kind: Source, alert_id: int | None) -> InlineKeyboardMarkup:
+    """Кнопки под сработавшим уведомлением."""
+    kb = InlineKeyboardBuilder()
+    kb.button(text="💵 Курсы", callback_data=Nav(screen="rates", kind=kind.value))
+    if alert_id is not None:
+        kb.button(text="🔕 Отключить", callback_data=Settings(action="alert_del", value=str(alert_id)))
+    kb.button(text="🔔 Уведомления", callback_data=Settings(action="alerts"))
+    kb.adjust(3)
     return kb.as_markup()
 
 

@@ -9,6 +9,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Mes
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import history
+from ..chart_cache import ChartCache, Entry, chart_key
 from ..charts import has_enough_points, render
 from ..constants import ERROR_TEXT, KYIV
 from ..formatting import ccy_name
@@ -20,10 +21,13 @@ log = logging.getLogger(__name__)
 _render_lock = asyncio.Lock()  # pyplot не потокобезопасен
 
 
+CACHE = ChartCache()
+
+
 async def build_chart(
     provider: DataProvider, session: AsyncSession, source: Source, ccy: str, days: int
-) -> tuple[bytes | None, str]:
-    """PNG графика и подпись; PNG = None, если данных пока нет (в подписи объяснение)."""
+) -> tuple[Entry | None, str]:
+    """Картинка графика (из кэша или свежая) и подпись; None, если данных пока нет (в подписи объяснение)."""
     now = datetime.now(timezone.utc)
     if source is Source.NBU:
         data = await history.nbu_chart_data(provider, ccy, days, now.astimezone(KYIV))
@@ -36,9 +40,25 @@ async def build_chart(
             "Загляните позже, а за прошлые периоды есть график НБУ."
         )
     title = f"{ccy}/UAH · {source.title} · {PERIOD_TITLES[days].lower()}"
-    async with _render_lock:
-        png = await asyncio.to_thread(render, data, title, KYIV)
-    return png, f"📈 {ccy_name(ccy)} к гривне, {source.title}, {PERIOD_TITLES[days].lower()}"
+    caption = f"📈 {ccy_name(ccy)} к гривне, {source.title}, {PERIOD_TITLES[days].lower()}"
+    key = chart_key(title, data)
+    entry = CACHE.get(key)
+    if entry is None:
+        async with _render_lock:
+            png = await asyncio.to_thread(render, data, title, KYIV)
+        entry = CACHE.put(key, png)
+    return entry, caption
+
+
+def _media(entry: Entry) -> str | BufferedInputFile:
+    return entry.file_id or BufferedInputFile(entry.png, filename="chart.png")
+
+
+def _remember_file_id(entry: Entry, sent: object) -> None:
+    """Telegram вернул сообщение с фото: запоминаем file_id, чтобы не загружать картинку снова."""
+    photo = getattr(sent, "photo", None)
+    if photo:
+        entry.file_id = photo[-1].file_id
 
 
 async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProvider, session: AsyncSession) -> None:
@@ -54,20 +74,20 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
     try:
         currencies = [r.ccy for r in await provider.rates(source)]
         ccy = d.ccy if d.ccy in currencies else (currencies[0] if currencies else d.ccy)
-        png, caption = await build_chart(provider, session, source, ccy, d.days)
+        entry, caption = await build_chart(provider, session, source, ccy, d.days)
     except Exception:
         log.exception("Ошибка построения графика")
         await call.answer(ERROR_TEXT, show_alert=True)
         return
-    if png is None:
+    if entry is None:
         await call.answer(caption, show_alert=True)
         return
-    photo = BufferedInputFile(png, filename="chart.png")
     kb = chart_menu(source, ccy, d.days, currencies)
     if d.act == "new":
-        await call.message.answer_photo(photo, caption=caption, reply_markup=kb)
+        sent = await call.message.answer_photo(_media(entry), caption=caption, reply_markup=kb)
     else:
-        await call.message.edit_media(InputMediaPhoto(media=photo, caption=caption), reply_markup=kb)
+        sent = await call.message.edit_media(InputMediaPhoto(media=_media(entry), caption=caption), reply_markup=kb)
+    _remember_file_id(entry, sent)
     await call.answer()
 
 
@@ -75,18 +95,18 @@ async def cmd_chart(message: Message, provider: DataProvider, session: AsyncSess
     source, days = Source.NBU, 30
     try:
         currencies = [r.ccy for r in await provider.rates(source)]
-        png, caption = await build_chart(provider, session, source, "USD", days)
+        entry, caption = await build_chart(provider, session, source, "USD", days)
     except Exception:
         log.exception("Ошибка построения графика")
         await message.answer(ERROR_TEXT)
         return
-    if png is None:
+    if entry is None:
         await message.answer(caption)
         return
-    await message.answer_photo(
-        BufferedInputFile(png, filename="chart.png"), caption=caption,
-        reply_markup=chart_menu(source, "USD", days, currencies),
+    sent = await message.answer_photo(
+        _media(entry), caption=caption, reply_markup=chart_menu(source, "USD", days, currencies),
     )
+    _remember_file_id(entry, sent)
 
 
 def get_router() -> Router:
