@@ -7,7 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from pydantic import field_validator, model_validator
 
-from . import digest_prefs
+from . import best_alerts, digest_prefs
 from .services.sources import BANKS, Source, bank_sources
 
 # Callback-данные приходят от клиента, поэтому проверяем каждое поле: кнопка с неожиданными
@@ -141,6 +141,26 @@ class Settings(CallbackData, prefix="set"):
         return self
 
 
+class BestAlert(CallbackData, prefix="bst"):
+    """Уведомление о лучшем курсе среди банков: kind -> валюта -> сторона -> порог."""
+    step: Literal["ccy", "side", "thr", "set"]
+    kind: best_alerts.BestKind
+    ccy: str | None = None
+    side: Literal["sale", "buy"] | None = None
+    target: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        need_ccy = self.step != "ccy"
+        if need_ccy and (self.ccy not in best_alerts.CCYS):
+            raise ValueError("bad currency")
+        if self.step in ("thr", "set") and self.side is None:
+            raise ValueError("no side")
+        if self.step == "set" and not (self.target and TARGET_RE.match(self.target)):
+            raise ValueError("bad target")
+        return self
+
+
 SIDES = ("sale", "buy")
 TARGET_RE = re.compile(r"^\d{1,6}(\.\d{1,5})?$")
 
@@ -265,11 +285,44 @@ def alerts_menu(alerts: list[tuple[int, str]]) -> InlineKeyboardMarkup:
 
 def alert_kind_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
+    kb.button(text="⭐ Лучший курс: наличные", callback_data=BestAlert(step="ccy", kind="best_cash"))
+    kb.button(text="⭐ Лучший курс: карта", callback_data=BestAlert(step="ccy", kind="best_card"))
     for source in Source:
         kb.button(text=source.short, callback_data=Settings(action="alert_kind", value=source.value))
     kb.button(text="⬅️ Назад", callback_data=Settings(action="alerts"))
     n = len(Source)
-    kb.adjust(*([2] * (n // 2)), *([1] if n % 2 else []), 1)
+    kb.adjust(2, *([2] * (n // 2)), *([1] if n % 2 else []), 1)
+    return kb.as_markup()
+
+
+def best_ccy_menu(kind: best_alerts.BestKind) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for ccy in best_alerts.CCYS:
+        kb.button(text=ccy, callback_data=BestAlert(step="side", kind=kind, ccy=ccy))
+    kb.button(text="⬅️ Назад", callback_data=Settings(action="alert_new"))
+    kb.adjust(len(best_alerts.CCYS), 1)
+    return kb.as_markup()
+
+
+def best_side_menu(kind: best_alerts.BestKind, ccy: str) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=f"🛒 Где-то можно купить {ccy} дешевле…", callback_data=BestAlert(step="thr", kind=kind, ccy=ccy, side="sale"))
+    kb.button(text=f"💰 Где-то можно продать {ccy} дороже…", callback_data=BestAlert(step="thr", kind=kind, ccy=ccy, side="buy"))
+    kb.button(text="⬅️ Назад", callback_data=BestAlert(step="ccy", kind=kind))
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def best_threshold_menu(kind: best_alerts.BestKind, ccy: str, side: Literal["sale", "buy"], rate: Decimal) -> InlineKeyboardMarkup:
+    """Порог только в выгодную сторону: для покупки ниже текущего лучшего курса, для продажи выше."""
+    kb = InlineKeyboardBuilder()
+    above, below = target_presets(rate)
+    targets = below if side == "sale" else above
+    sign = "≤" if side == "sale" else "≥"
+    for v in targets:
+        kb.button(text=f"{sign} {_fmt(v)}", callback_data=BestAlert(step="set", kind=kind, ccy=ccy, side=side, target=_fmt(v)))
+    kb.button(text="⬅️ Назад", callback_data=BestAlert(step="side", kind=kind, ccy=ccy))
+    kb.adjust(len(targets) or 1, 1)
     return kb.as_markup()
 
 
@@ -340,10 +393,14 @@ def alert_threshold_menu(kind: Source, ccy: str, side: str = "sale", rate: Decim
     return kb.as_markup()
 
 
-def alert_message_menu(kind: Source, alert_id: int | None) -> InlineKeyboardMarkup:
-    """Кнопки под сработавшим уведомлением."""
+def alert_message_menu(kind: Source | str, alert_id: int | None, ccy: str = "USD") -> InlineKeyboardMarkup:
+    """Кнопки под сработавшим уведомлением. kind: источник или best_cash / best_card."""
     kb = InlineKeyboardBuilder()
-    kb.button(text="💵 Курсы", callback_data=Nav(screen="rates", kind=kind.value))
+    if isinstance(kind, Source):
+        kb.button(text="💵 Курсы", callback_data=Nav(screen="rates", kind=kind.value))
+    else:
+        cmp_ccy = ccy if ccy in COMPARE_CCYS else "USD"
+        kb.button(text="📊 Сравнение", callback_data=Cmp(ccy=cmp_ccy, kind=best_alerts.BEST_KINDS[kind]))
     if alert_id is not None:
         kb.button(text="🔕 Отключить", callback_data=Settings(action="alert_del", value=str(alert_id)))
     kb.button(text="🔔 Уведомления", callback_data=Settings(action="alerts"))
