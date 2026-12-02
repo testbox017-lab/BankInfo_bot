@@ -16,7 +16,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, Telegram
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .constants import MENU_TEXT
+from .constants import KYIV, MENU_TEXT
 from .db import repo
 from .i18n import _, use_lang
 from .keyboards import main_menu
@@ -159,8 +159,20 @@ def _label(u) -> str:
     return u.name + (f" @{u.username}" if u.username else "")
 
 
+RECENT_USERS = 20
+
+
+def _recent_line(u) -> str:
+    """«02.12 14:05 Олег @oleg, ID 123». created_at в базе без часового пояса, в UTC."""
+    when = u.created_at.replace(tzinfo=timezone.utc).astimezone(KYIV) if u.created_at else None
+    who = escape(u.name or "") + (f" @{escape(u.username)}" if u.username else "")
+    stamp = f"{when:%d.%m %H:%M} " if when else ""
+    return f"• {stamp}{who.strip() or 'без имени'}, ID <code>{u.id}</code>"
+
+
 def users_screen(
-    users, env_users: frozenset[int], denied=(), public: bool = False, counts: tuple[int, int, int] | None = None
+    users, env_users: frozenset[int], denied=(), public: bool = False, counts: tuple[int, int, int] | None = None,
+    recent=(),
 ) -> tuple[str, InlineKeyboardMarkup]:
     lines = ["<b>Пользователи бота</b>", ""]
     if public:
@@ -175,6 +187,9 @@ def users_screen(
         lines += ["", "Одобрены через запрос (❌ закрыть доступ):"]
     elif not public:
         lines += ["", "Одобренных через запрос пока нет."]
+    if recent:
+        lines += ["", f"<b>Последние подключившиеся</b> (до {RECENT_USERS}, новые сверху):"]
+        lines += [_recent_line(u) for u in recent]
     if denied:
         lines += ["", "Отклонены или отозваны (♻️ вернуть доступ):"]
     kb = InlineKeyboardBuilder()
@@ -196,7 +211,8 @@ async def _users(session: AsyncSession, access: "AccessControl") -> tuple[str, I
             await repo.new_users_since(session, now - timedelta(days=7)),
         )
     return users_screen(
-        await repo.approved_users(session), access.env_users, await repo.denied_users(session), access.public, counts
+        await repo.approved_users(session), access.env_users, await repo.denied_users(session), access.public, counts,
+        await repo.recent_users(session, RECENT_USERS),
     )
 
 

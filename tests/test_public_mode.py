@@ -149,3 +149,32 @@ async def test_send_waits_when_telegram_asks(monkeypatch):
 
     assert await notifications._safe_send(send, 10, "hi")
     assert slept == [3] and sent == [None, 10]
+
+
+async def test_users_screen_lists_who_connected_and_admin_is_told(public):
+    from aiogram.types import User
+
+    from bot.monitoring import AdminNotifier
+    dp, bot, session, sm, access = public
+    told = []
+
+    async def send(chat_id, text, reply_markup=None):
+        told.append((chat_id, text))
+
+    dp["notifier"] = AdminNotifier(access.admins, send)
+    # уведомления о новых включаются в build_dispatcher; здесь включаем их у уже собранного DbMiddleware
+    for observer in (dp.message, dp.callback_query):
+        for mw in observer.outer_middleware:
+            if hasattr(mw, "notify_new_users"):
+                mw.notify_new_users = True
+    anna = User(id=7, is_bot=False, first_name="Анна", last_name="К", username="anna")
+    await dp.feed_update(bot, msg("/start", anna))
+    await dp.feed_update(bot, msg("/menu", anna))  # повторно о том же человеке не пишем
+    assert len(told) == 1 and told[0][0] == 1 and "Анна К (@anna)" in told[0][1] and "<code>7</code>" in told[0][1]
+
+    await dp.feed_update(bot, msg("/users"))  # сам админ новым пользователем не объявляется
+    assert len(told) == 1
+    text = session.calls[-1].text
+    assert "Последние подключившиеся" in text and "Анна К @anna, ID <code>7</code>" in text
+    async with sm() as s:
+        assert (await repo.get_user(s, 7)).name == "Анна К"
