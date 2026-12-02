@@ -38,6 +38,7 @@ ADMIN_COMMANDS = COMMANDS + [
     ("user", "Карточка пользователя: /user ID"),
     ("status", "Состояние бота"),
     ("ping", "Проверка связи с Telegram, базой и банками"),
+    ("broadcast", "Объявление всем: /broadcast текст"),
     ("ban", "Заблокировать: /ban ID"),
     ("unban", "Разблокировать: /unban ID"),
 ]
