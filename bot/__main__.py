@@ -20,7 +20,8 @@ log = logging.getLogger(__name__)
 
 COMMANDS = [
     BotCommand(command="menu", description="Главное меню"),
-    BotCommand(command="rates", description="Курсы валют: Приват, Монобанк, НБУ"),
+    BotCommand(command="rates", description="Курсы валют по банкам"),
+    BotCommand(command="compare", description="Сравнение банков: где выгоднее"),
     BotCommand(command="metals", description="Цены на металлы НБУ"),
     BotCommand(command="convert", description="Конвертер валют"),
     BotCommand(command="chart", description="График курса"),

@@ -1,4 +1,5 @@
-"""Источники курсов валют. Значения enum хранятся в БД (alerts.kind)."""
+"""Источники курсов валют. Значения enum хранятся в БД (alerts.kind, rate_history.source)."""
+from dataclasses import dataclass
 from enum import Enum
 
 
@@ -7,22 +8,72 @@ class Source(str, Enum):
     PRIVAT_CASHLESS = "cashless"  # ПриватБанк, безналичный (карточный) курс
     MONO = "mono"                 # Монобанк
     NBU = "nbu"                   # официальный курс НБУ
+    PUMB_CASH = "pumb_cash"       # ПУМБ, обмен наличных (с сайта банка)
+    PUMB_CARD = "pumb_card"       # ПУМБ, коммерческий курс для карт (с сайта банка, только USD)
+    UKRSIB_CASH = "ukrsib_cash"   # Укрсиббанк, в кассе (с сайта банка)
+    UKRSIB_CARD = "ukrsib_card"   # Укрсиббанк, в UKRSIB online (с сайта банка)
+
+    @property
+    def info(self) -> "SourceInfo":
+        return INFO[self]
 
     @property
     def title(self) -> str:
-        return TITLES[self]
+        return INFO[self].title
+
+    @property
+    def bank(self) -> str:
+        return INFO[self].bank
+
+    @property
+    def kind(self) -> str:
+        """cash: наличные в отделении, card: карта/онлайн, official: НБУ."""
+        return INFO[self].kind
+
+    @property
+    def short(self) -> str:
+        return INFO[self].short
 
     @property
     def is_privat(self) -> bool:
-        return self in (Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS)
+        return self.bank == "privat"
 
 
-TITLES = {
-    Source.PRIVAT_CASH: "ПриватБанк, наличный",
-    Source.PRIVAT_CASHLESS: "ПриватБанк, безналичный",
-    Source.MONO: "Монобанк",
-    Source.NBU: "НБУ, официальный",
+@dataclass(frozen=True)
+class SourceInfo:
+    bank: str
+    kind: str
+    title: str
+    short: str  # для узких кнопок (конвертер)
+
+
+INFO = {
+    Source.PRIVAT_CASH: SourceInfo("privat", "cash", "ПриватБанк, наличный", "Приват нал"),
+    Source.PRIVAT_CASHLESS: SourceInfo("privat", "card", "ПриватБанк, безналичный", "Приват безнал"),
+    Source.MONO: SourceInfo("mono", "card", "Монобанк", "Моно"),
+    Source.NBU: SourceInfo("nbu", "official", "НБУ, официальный", "НБУ"),
+    Source.PUMB_CASH: SourceInfo("pumb", "cash", "ПУМБ, наличный", "ПУМБ нал"),
+    Source.PUMB_CARD: SourceInfo("pumb", "card", "ПУМБ, коммерческий (карты)", "ПУМБ карта"),
+    Source.UKRSIB_CASH: SourceInfo("ukrsib", "cash", "Укрсиббанк, в кассе", "Укрсиб нал"),
+    Source.UKRSIB_CARD: SourceInfo("ukrsib", "card", "Укрсиббанк, онлайн", "Укрсиб онлайн"),
 }
+
+# Банки в порядке кнопок: (id, название)
+BANKS = [("privat", "ПриватБанк"), ("mono", "Монобанк"), ("pumb", "ПУМБ"), ("ukrsib", "Укрсиббанк"), ("nbu", "НБУ")]
+BANK_TITLES = dict(BANKS)
+
+
+def bank_sources(bank: str) -> list[Source]:
+    """Источники банка: сначала наличный, потом карточный."""
+    order = {"cash": 0, "card": 1, "official": 2}
+    return sorted((s for s in Source if s.bank == bank), key=lambda s: order[s.kind])
+
+
+def kind_sources(kind: str) -> list[Source]:
+    """Все источники одного вида (cash или card) в порядке банков."""
+    banks = [b for b, _ in BANKS]
+    return sorted((s for s in Source if s.kind == kind), key=lambda s: banks.index(s.bank))
+
 
 # Валюты, которые показываем для Монобанка и НБУ (у них список длинный), в этом порядке
 POPULAR = ["USD", "EUR", "PLN", "GBP", "CHF", "CZK", "CAD", "JPY", "CNY", "TRY"]

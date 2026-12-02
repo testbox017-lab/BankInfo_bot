@@ -6,7 +6,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardMarkup
 from pydantic import field_validator, model_validator
 
-from .services.sources import Source
+from .services.sources import BANKS, Source, bank_sources
 
 # Callback-данные приходят от клиента, поэтому проверяем каждое поле: кнопка с неожиданными
 # данными просто не совпадёт ни с одним хендлером (её подхватит fallback «Кнопка устарела»).
@@ -34,6 +34,17 @@ class Nav(CallbackData, prefix="nav"):
     @classmethod
     def _kind(cls, v):
         return None if v is None else _source(v)
+
+
+class Cmp(CallbackData, prefix="cmp"):
+    """Экран сравнения: одна валюта во всех банках."""
+    ccy: str
+    kind: Literal["cash", "card"] = "cash"
+
+    @field_validator("ccy")
+    @classmethod
+    def _c(cls, v):
+        return _ccy(v)
 
 
 class Conv(CallbackData, prefix="cv"):
@@ -119,27 +130,30 @@ THRESHOLDS = ["0.5", "1", "2", "5"]
 def main_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="💵 Курсы валют", callback_data=Nav(screen="rates", kind=Source.PRIVAT_CASH.value))
+    kb.button(text="📊 Сравнение банков", callback_data=Cmp(ccy="USD", kind="cash"))
     kb.button(text="🥇 Металлы", callback_data=Nav(screen="metals"))
     kb.button(text="💱 Конвертер", callback_data=Conv(src=Source.PRIVAT_CASH.value, ccy="USD", dir="buy"))
     kb.button(text="⚙️ Рассылка и уведомления", callback_data=Settings(action="open"))
-    kb.adjust(2, 1, 1)
+    kb.adjust(2, 2, 1)
     return kb.as_markup()
 
 
-BANK_BUTTONS = [("ПриватБанк", Source.PRIVAT_CASH), ("Монобанк", Source.MONO), ("НБУ", Source.NBU)]
+KIND_BUTTONS = {"cash": "Наличный", "card": "Безналичный"}
 
 
 def rates_menu(source: Source) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    for title, target in BANK_BUTTONS:
-        selected = source.is_privat if target is Source.PRIVAT_CASH else source is target
-        kb.button(text=("✅ " if selected else "") + title, callback_data=Nav(screen="rates", kind=target.value))
-    sizes = [3]
-    if source.is_privat:
-        for k, title in ((Source.PRIVAT_CASH, "Наличный"), (Source.PRIVAT_CASHLESS, "Безналичный")):
+    for bank, title in BANKS:
+        target = bank_sources(bank)[0]
+        mark = "✅ " if source.bank == bank else ""
+        kb.button(text=mark + title, callback_data=Nav(screen="rates", kind=target.value))
+    sizes = [3, len(BANKS) - 3]
+    variants = bank_sources(source.bank)
+    if len(variants) > 1:
+        for k in variants:
             mark = "✅ " if k is source else ""
-            kb.button(text=mark + title, callback_data=Nav(screen="rates", kind=k.value))
-        sizes.append(2)
+            kb.button(text=mark + KIND_BUTTONS[k.kind], callback_data=Nav(screen="rates", kind=k.value))
+        sizes.append(len(variants))
     kb.button(text="📈 График", callback_data=Chart(src=source.value, ccy="USD", days=30, act="new"))
     kb.button(text="🔄 Обновить", callback_data=Nav(screen="rates", kind=source.value))
     kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
@@ -193,9 +207,10 @@ def alerts_menu(alerts: list[tuple[int, str]]) -> InlineKeyboardMarkup:
 def alert_kind_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for source in Source:
-        kb.button(text=source.title, callback_data=Settings(action="alert_kind", value=source.value))
+        kb.button(text=source.short, callback_data=Settings(action="alert_kind", value=source.value))
     kb.button(text="⬅️ Назад", callback_data=Settings(action="alerts"))
-    kb.adjust(1)
+    n = len(Source)
+    kb.adjust(*([2] * (n // 2)), *([1] if n % 2 else []), 1)
     return kb.as_markup()
 
 
@@ -217,12 +232,7 @@ def alert_threshold_menu(kind: Source, ccy: str) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-CONV_SOURCES = [
-    (Source.PRIVAT_CASH, "Приват нал"),
-    (Source.PRIVAT_CASHLESS, "Приват безнал"),
-    (Source.MONO, "Моно"),
-    (Source.NBU, "НБУ"),
-]
+CONV_SOURCES = [(s, s.short) for s in Source]
 CONV_AMOUNTS = ["100", "500", "1000", "5000"]
 
 
@@ -231,7 +241,7 @@ def converter_menu(source: Source, ccy: str, direction: str, currencies: list[st
     sizes = []
     for s, title in CONV_SOURCES:
         kb.button(text=("✅ " if s is source else "") + title, callback_data=Conv(src=s.value, ccy=ccy, dir=direction))
-    sizes.append(4)
+    sizes += [3] * (len(CONV_SOURCES) // 3) + ([len(CONV_SOURCES) % 3] if len(CONV_SOURCES) % 3 else [])
     for c in currencies:
         kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Conv(src=source.value, ccy=c, dir=direction))
     sizes += [5] * (len(currencies) // 5) + ([len(currencies) % 5] if len(currencies) % 5 else [])
@@ -261,4 +271,19 @@ def chart_menu(source: Source, ccy: str, days: int, currencies: list[str]) -> In
     kb.button(text="✖️ Закрыть", callback_data=Chart(src=source.value, ccy=ccy, days=days, act="close"))
     sizes.append(1)
     kb.adjust(*sizes)
+    return kb.as_markup()
+
+
+COMPARE_CCYS = ["USD", "EUR", "PLN", "GBP"]
+
+
+def compare_menu(ccy: str, kind: str) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for c in COMPARE_CCYS:
+        kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Cmp(ccy=c, kind=kind))
+    for k, title in (("cash", "💵 Наличные"), ("card", "💳 Карта / онлайн")):
+        kb.button(text=("✅ " if k == kind else "") + title, callback_data=Cmp(ccy=ccy, kind=k))
+    kb.button(text="🔄 Обновить", callback_data=Cmp(ccy=ccy, kind=kind))
+    kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
+    kb.adjust(len(COMPARE_CCYS), 2, 2)
     return kb.as_markup()

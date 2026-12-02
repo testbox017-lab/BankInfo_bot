@@ -14,7 +14,7 @@ from .services.sources import Source
 log = logging.getLogger(__name__)
 
 # НБУ не пишем: у него есть свой архив, берём оттуда
-RECORDED = [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS, Source.MONO]
+RECORDED = [s for s in Source if s is not Source.NBU]
 PERIODS = [7, 30, 90, 365]
 
 

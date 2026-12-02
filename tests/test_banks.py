@@ -1,0 +1,155 @@
+"""Новые банки (страницы сайтов) и экран сравнения."""
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from bot.formatting import best_of, format_compare
+from bot.keyboards import Cmp, compare_menu, converter_menu, rates_menu
+from bot.services import sites
+from bot.services.models import CurrencyRate
+from bot.services.sources import Source, bank_sources, kind_sources
+from tests.test_flow import cb, env, msg  # noqa: F401  (env — фикстура)
+
+D = Decimal
+
+# Текст страницы ПУМБ, как его видит браузер: таблица «тільки готівковий обмін» и коммерческий курс
+PUMB_HTML = """
+<html><head><script>var x = {"USD": 1};</script><style>.a{}</style></head><body>
+<div class="single-page-rate" id="single-page-rate-1">
+  <h3>Курс валют* <span>01.12.2026</span></h3>
+  <table><tr><th>Пара валют</th><th>Купівля</th><th>Продаж</th></tr>
+    <tr><td>USD</td><td>45.10</td><td>45.70</td></tr>
+    <tr><td>EUR</td><td>49.30</td><td>50.00</td></tr>
+    <tr><td>GBP</td><td>58.50</td><td>59.90</td></tr>
+    <tr><td>PLN</td><td>10.850</td><td>11.150</td></tr>
+  </table><p>*тільки готівковий валютообмін</p>
+</div>
+<div id="single-page-rate-2"><h3>Комерційний курс</h3>
+  <table><tr><th>валюта</th><th>купівля</th><th>продаж</th></tr>
+    <tr><td>USD</td><td>45.20</td><td>45.70</td></tr></table>
+</div>
+</body></html>
+"""
+
+UKRSIB_LABELLED = """
+<div class="tabs"><span>UKRSIB online</span><span>У касі</span></div>
+<div class="rate"><b>USD</b>
+  <p>Купівля online <span>45.02</span></p><p>Купівля готівкою <span>44.85</span></p>
+  <p>Продаж online <span>45.44</span></p><p>Продаж готівкою <span>45.45</span></p><p>НБУ <span>45.07</span></p>
+</div>
+<div class="rate"><b>EUR</b>
+  <p>Купівля online <span>49.05</span></p><p>Купівля готівкою <span>48.90</span></p>
+  <p>Продаж online <span>49.75</span></p><p>Продаж готівкою <span>49.80</span></p><p>НБУ <span>49.17</span></p>
+</div>
+<p>Цей курс актуальний станом на 02.12.2026</p>
+"""
+
+UKRSIB_TABLE = """
+<table><tr><th></th><th>Купівля online</th><th>Купівля готівкою</th><th>Продаж online</th>
+<th>Продаж готівкою</th><th>НБУ</th></tr>
+<tr><td>USD</td><td>45,02</td><td>44,85</td><td>45,44</td><td>45,45</td><td>45,07</td></tr>
+<tr><td>EUR</td><td>49,05</td><td>48,90</td><td>49,75</td><td>49,80</td><td>49,17</td></tr></table>
+"""
+
+
+def test_pumb_cash_and_commercial():
+    got = sites.parse_pumb(PUMB_HTML)
+    cash = {r.ccy: (r.buy, r.sale) for r in got[Source.PUMB_CASH]}
+    assert cash == {"USD": (D("45.10"), D("45.70")), "EUR": (D("49.30"), D("50.00")),
+                    "GBP": (D("58.50"), D("59.90")), "PLN": (D("10.850"), D("11.150"))}
+    assert [(r.ccy, r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [("USD", D("45.20"), D("45.70"))]
+
+
+def test_pumb_commercial_from_data_attributes():
+    html = PUMB_HTML + '<div data-comcurrency-USDBuy="45.25" data-comcurrency-USDSell="45.65"></div>'
+    got = sites.parse_pumb(html)
+    assert [(r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [(D("45.25"), D("45.65"))]
+
+
+@pytest.mark.parametrize("html", [UKRSIB_LABELLED, UKRSIB_TABLE])
+def test_ukrsib_cash_and_online(html):
+    got = sites.parse_ukrsib(html)
+    assert {r.ccy: (r.buy, r.sale) for r in got[Source.UKRSIB_CASH]} == {
+        "USD": (D("44.85"), D("45.45")), "EUR": (D("48.90"), D("49.80"))}
+    assert {r.ccy: (r.buy, r.sale) for r in got[Source.UKRSIB_CARD]} == {
+        "USD": (D("45.02"), D("45.44")), "EUR": (D("49.05"), D("49.75"))}
+
+
+@pytest.mark.parametrize("parse", [sites.parse_pumb, sites.parse_ukrsib])
+def test_changed_page_raises(parse):
+    with pytest.raises(sites.ParseError):
+        parse("<html><body>Сайт на обслуговуванні 02.12.2026</body></html>")
+
+
+def test_implausible_numbers_are_skipped():
+    # покупка выше продажи или спред больше 20% — это не курс
+    got = sites.parse_pumb("<td>USD</td><td>45.10</td><td>45.70</td> <td>EUR</td><td>60</td><td>50</td>")
+    assert [r.ccy for r in got[Source.PUMB_CASH]] == ["USD"]
+
+
+def test_source_groups():
+    assert bank_sources("privat") == [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS]
+    assert bank_sources("ukrsib") == [Source.UKRSIB_CASH, Source.UKRSIB_CARD]
+    assert kind_sources("cash") == [Source.PRIVAT_CASH, Source.PUMB_CASH, Source.UKRSIB_CASH]
+    assert kind_sources("card") == [Source.PRIVAT_CASHLESS, Source.MONO, Source.PUMB_CARD, Source.UKRSIB_CARD]
+    assert all(len(s.value) <= 16 for s in Source)  # колонка в БД String(16)
+
+
+def _r(ccy, buy, sale):
+    return CurrencyRate(ccy, "UAH", D(buy), D(sale))
+
+
+NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+
+
+def test_compare_marks_best_and_skips_stale():
+    rows = [
+        (Source.PRIVAT_CASH, _r("USD", "45.00", "45.60"), NOW),
+        (Source.PUMB_CASH, _r("USD", "45.10", "45.70"), NOW),
+        (Source.UKRSIB_CASH, _r("USD", "45.30", "45.40"), NOW - timedelta(hours=5)),  # старые данные
+    ]
+    text = format_compare("USD", "cash", rows, D("45.07"), NOW)
+    assert "Купить USD дешевле всего: <b>ПриватБанк</b>, 45.60" in text
+    assert "Продать USD дороже всего: <b>ПУМБ</b>, 45.10" in text
+    assert "45.40*" in text and "банк сейчас не отвечает" in text
+    assert "НБУ: 45.07" in text
+
+
+def test_compare_ties_and_missing_bank():
+    rows = [
+        (Source.PRIVAT_CASH, _r("USD", "45.00", "45.60"), NOW),
+        (Source.PUMB_CASH, _r("USD", "45.00", "45.60"), NOW),
+        (Source.UKRSIB_CASH, None, None),
+    ]
+    cheapest, _, dearest, _ = best_of(rows, NOW)
+    assert cheapest == dearest == [Source.PRIVAT_CASH, Source.PUMB_CASH]
+    assert "Укрсиббанк" in format_compare("USD", "cash", rows, None, NOW)
+
+
+def test_scraped_data_not_stale_within_cache_window():
+    rows = [(Source.PUMB_CASH, _r("USD", "45.10", "45.70"), NOW - timedelta(minutes=25))]
+    assert "*" not in format_compare("USD", "cash", rows, None, NOW)
+
+
+def test_keyboards():
+    kb = str(rates_menu(Source.UKRSIB_CARD))
+    for title in ("ПриватБанк", "Монобанк", "ПУМБ", "✅ Укрсиббанк", "НБУ", "Наличный", "✅ Безналичный"):
+        assert title in kb
+    assert "Наличный" not in str(rates_menu(Source.MONO))
+    assert "✅ EUR" in str(compare_menu("EUR", "card")) and "✅ 💳" in str(compare_menu("EUR", "card"))
+    assert "Укрсиб нал" in str(converter_menu(Source.PRIVAT_CASH, "USD", "buy", ["USD"]))
+    assert Cmp.unpack(Cmp(ccy="USD", kind="card").pack()).kind == "card"
+
+
+async def test_compare_screen_in_bot(env):  # noqa: F811
+    dp, bot, session, sm = env
+    provider = dp["provider"]
+    provider.sale[Source.PUMB_CASH] = {"USD": D("41.50")}
+    provider.sale[Source.UKRSIB_CASH] = {"USD": D("42.50")}
+    await dp.feed_update(bot, msg("/compare"))
+    text = session.calls[-1].text
+    assert "ПУМБ" in text and "Укрсиббанк" in text
+    assert "дешевле всего: <b>ПУМБ</b>, 41.50" in text
+    await dp.feed_update(bot, cb(Cmp(ccy="USD", kind="card").pack()))
+    assert "карта / онлайн" in session.calls[-2].text and "Монобанк" in session.calls[-2].text

@@ -14,8 +14,9 @@ from .db import repo
 from .db.models import Alert
 from .history import HistoryRecorder
 from .monitoring import AdminNotifier, Health, check_sources
-from .formatting import ccy_name, format_metals, format_rates, money, rate_str
-from .services.sources import Source
+from .comparison import collect
+from .formatting import FLAGS, best_of, ccy_name, format_metals, format_rates, money, rate_str
+from .services.sources import BANK_TITLES, Source
 from .services.provider import DataProvider
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,9 @@ def alert_text(alert: Alert, current: Decimal) -> str:
 
 # В ежедневной сводке только основные валюты, иначе сообщение слишком длинное
 DIGEST_CCYS = ["USD", "EUR", "PLN", "GBP"]
+# Полные списки только по основным источникам; остальные банки в сводке строкой «где выгоднее»
+BEST_CCYS = ["USD", "EUR"]
+DIGEST_SOURCES = [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS, Source.MONO, Source.NBU]
 
 
 def _fetched_at(provider, source: Source) -> datetime | None:
@@ -54,14 +58,40 @@ def _fetched_at(provider, source: Source) -> datetime | None:
     return freshness(source) if freshness else None
 
 
+async def best_block(provider, now: datetime) -> str:
+    """Где выгоднее купить и продать основные валюты по всем банкам."""
+    lines = ["<b>Где выгоднее</b> (все банки)"]
+    for kind, title in (("cash", "наличные"), ("card", "карта")):
+        rows, _ = await collect(provider, kind, BEST_CCYS)
+        for ccy in BEST_CCYS:
+            best = best_of(rows[ccy], now)
+            if best is None:
+                continue
+            cheapest, sale, dearest, buy = best
+            lines.append(
+                f"{FLAGS.get(ccy, '')} {ccy}, {title}: купить {rate_str(sale)} ({escape(_bank_names(cheapest))}), "
+                f"продать {rate_str(buy)} ({escape(_bank_names(dearest))})"
+            )
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def _bank_names(sources: list[Source]) -> str:
+    return ", ".join(BANK_TITLES[s.bank] for s in sources)
+
+
 async def build_digest(provider: DataProvider, now: datetime) -> str:
     parts = []
-    for source in Source:
+    for source in DIGEST_SOURCES:
         try:
             rates = await provider.rates(source)
             parts.append(format_rates(rates, source, now, only=DIGEST_CCYS, fetched_at=_fetched_at(provider, source)))
         except Exception:
             log.exception("Дайджест: не удалось получить курсы %s", source.value)
+    try:
+        if best := await best_block(provider, now):
+            parts.append(best)
+    except Exception:
+        log.exception("Дайджест: не удалось сравнить банки")
     try:
         metals = await provider.metals()
         parts.append(format_metals(metals, now, _fetched_at(provider, Source.NBU)))
