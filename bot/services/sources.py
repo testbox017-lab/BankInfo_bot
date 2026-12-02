@@ -17,6 +17,7 @@ class Source(str, Enum):
     ABANK_CASH = "abank_cash"     # А-Банк, в отделениях (с сайта банка)
     ABANK_CARD = "abank_card"     # А-Банк, для карт (с сайта банка)
     OSCHAD_CASH = "oschad_cash"   # Ощадбанк, курс в отделениях из шапки сайта
+    OTP_CARD = "otp_card"         # ОТП Банк, курс обмена в приложении (JSON с сайта банка)
     EXCHANGE = "exchange"         # обменники, средний курс по Украине (Минфин)
 
     @property
@@ -65,12 +66,14 @@ INFO = {
     Source.ABANK_CASH: SourceInfo("abank", "cash", N_("А-Банк, в отделениях"), N_("А-Банк нал")),
     Source.ABANK_CARD: SourceInfo("abank", "card", N_("А-Банк, для карт"), N_("А-Банк карта")),
     Source.OSCHAD_CASH: SourceInfo("oschad", "cash", N_("Ощадбанк, в отделениях"), N_("Ощад нал")),
+    Source.OTP_CARD: SourceInfo("otp", "card", N_("ОТП Банк, в приложении"), N_("ОТП")),
     Source.EXCHANGE: SourceInfo("obmen", "cash", N_("Обменники, средний по Украине"), N_("Обменники")),
 }
 
 # Банки в порядке кнопок: (id, название). Названия выводить через bank_title(): оно переводит
 BANKS = [("privat", N_("ПриватБанк")), ("mono", N_("Монобанк")), ("pumb", N_("ПУМБ")), ("ukrsib", N_("Укрсиббанк")),
-         ("abank", N_("А-Банк")), ("oschad", N_("Ощадбанк")), ("obmen", N_("Обменники")), ("nbu", N_("НБУ"))]
+         ("abank", N_("А-Банк")), ("oschad", N_("Ощадбанк")), ("otp", N_("ОТП Банк")),
+         ("obmen", N_("Обменники")), ("nbu", N_("НБУ"))]
 BANK_TITLES = dict(BANKS)
 
 

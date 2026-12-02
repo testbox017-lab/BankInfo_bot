@@ -8,8 +8,10 @@ ParseError: кэш покажет прошлые данные, а монитор
 import json
 import logging
 import re
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from html import unescape
+from zoneinfo import ZoneInfo
 
 import aiohttp
 
@@ -221,6 +223,45 @@ async def fetch_oschad_page(session: aiohttp.ClientSession, url: str) -> str:
         return await resp.text(errors="replace")
 
 
+# --- ОТП Банк ----------------------------------------------------------------------------
+# Таблицу на странице курсов заполняет скрипт exchange_rate_smart.js: он берёт JSON с адреса
+# ниже (параметры из атрибутов блока #exchange-smart). Ответ:
+#   {"result":0,"curr_date":"02.12.2026","items":[{"NAME":"USD","CHANGE":"UAH","BUY":"45.1230","SELL":"45.4000"},…]}
+# В списке и кросс-курсы (EUR/USD), их пропускаем. По сноске на странице это курс обмена
+# в приложении OTP Bank UA, поэтому источник карточный.
+
+OTP_URL = (
+    "https://www.otpbank.com.ua/local/components/otp/utils.exchange_rate_smart/exchange_rate_by_date.php"
+    "?curr_date={date}&ib_code=otpb_banking_exchange_rates&cache_time=60"
+    "&settings_xml=/var/www/settings/local/modules/otpb.soap_client_requests/classes/general/SoapClientList.xml"
+    "&juridical=N&show_buy=Y&show_sale=Y&show_instead=-"
+)
+
+
+def parse_otp(text: str) -> dict[Source, list[CurrencyRate]]:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise ParseError("ОТП: ответ не JSON (возможно, вернулась страница-заглушка)") from None
+    items = data.get("items") if isinstance(data, dict) else None
+    rates: dict[str, CurrencyRate] = {}
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or item.get("CHANGE") != "UAH":
+            continue
+        ccy = str(item.get("NAME", ""))
+        if re.fullmatch(r"[A-Z]{3}", ccy) and ccy not in rates and (r := _rate(ccy, str(item.get("BUY")), str(item.get("SELL")))):
+            rates[ccy] = r
+    if not rates:
+        raise ParseError("ОТП: в ответе нет курсов к гривне")
+    return {Source.OTP_CARD: list(rates.values())}
+
+
+def otp_url(today: date | None = None) -> str:
+    """Курсы на сегодня по Киеву; если на эту дату курсов нет, сайт отдаёт последние."""
+    day = today or datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    return OTP_URL.format(date=f"{day:%d.%m.%Y}")
+
+
 # --- Обменники (Минфин) -------------------------------------------------------------------
 # Средний курс в обменных пунктах по всей Украине: блок «Средний курс в обменных пунктах»
 # на minfin.com.ua/currency/ (вкладка «Все» открыта по умолчанию, Минфин обновляет раз в час).
@@ -260,6 +301,7 @@ SITES = {
     "abank": (ABANK_URL, parse_abank),
     "oschad": (OSCHAD_URL, parse_oschad),
     "obmen": (MINFIN_URL, parse_minfin_exchange),
+    "otp": (OTP_URL, parse_otp),  # адрес с датой собирается в fetch_bank
 }
 
 
@@ -271,6 +313,8 @@ async def fetch_page(session: aiohttp.ClientSession, url: str) -> str:
 
 async def fetch_bank(session: aiohttp.ClientSession, bank: str) -> dict[Source, list[CurrencyRate]]:
     url, parse = SITES[bank]
+    if bank == "otp":
+        url = otp_url()
     fetch = fetch_oschad_page if bank == "oschad" else fetch_page
     result = parse(await fetch(session, url))
     log.info("%s: %s", bank, {s.value: [r.ccy for r in rates] for s, rates in result.items()})
