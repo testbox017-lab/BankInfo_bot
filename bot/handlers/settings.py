@@ -81,6 +81,12 @@ async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str
     await edit(call, prefix + _("<b>Уведомления о курсе</b>") + "\n\n" + body, kb)
 
 
+async def cmd_settings(message: Message, session: AsyncSession, access: AccessControl) -> None:
+    """/start settings (ссылка из группы) и /settings: экран настроек новым сообщением."""
+    await message.answer(await _settings_text(session, message.from_user.id),
+                         reply_markup=settings_menu(access.is_admin(message.from_user.id)))
+
+
 async def cb_open(call: CallbackQuery, session: AsyncSession, access: AccessControl) -> None:
     await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
@@ -278,6 +284,19 @@ async def cb_best(call: CallbackQuery, callback_data: BestAlert, session: AsyncS
                                                     rate=rate_str(target)) + "\n\n")
 
 
+async def cb_group_redirect(call: CallbackQuery, bot_username: str | None = None) -> None:
+    """Настройки личные: в группе их видели бы все, а чужое меню перерисовывалось бы под нажавшего.
+    Отправляем в личный чат с ботом, там /start settings сразу откроет настройки."""
+    if bot_username:
+        await call.answer(url=f"https://t.me/{bot_username}?start=settings")
+    else:
+        await call.answer(_("Настройки открываются в личном чате с ботом."), show_alert=True)
+
+
+def in_group(call: CallbackQuery) -> bool:
+    return call.message is not None and call.message.chat.type != "private"
+
+
 LANG_PROMPT = "🌐 Выберите язык / Оберіть мову:"
 
 
@@ -303,6 +322,8 @@ def _n(v: Decimal) -> str:
 
 def get_router() -> Router:
     router = Router()
+    router.callback_query.register(cb_group_redirect, Settings.filter(), in_group)
+    router.callback_query.register(cb_group_redirect, BestAlert.filter(), in_group)
     router.callback_query.register(cb_open, Settings.filter(F.action == "open"))
     router.callback_query.register(cb_daily, Settings.filter(F.action == "daily"))
     router.callback_query.register(cb_daily_set, Settings.filter(F.action == "daily_set"))
@@ -317,6 +338,7 @@ def get_router() -> Router:
     router.callback_query.register(cb_best, BestAlert.filter())
     router.callback_query.register(cb_lang, Settings.filter(F.action == "lang"))
     router.callback_query.register(cb_lang_set, Settings.filter(F.action == "lang_set"))
+    router.message.register(cmd_settings, Command("settings"), F.chat.type == "private")
     router.message.register(cmd_language, Command("language"))
     router.message.register(cmd_language, Command("lang"))
     return router

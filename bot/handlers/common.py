@@ -3,7 +3,7 @@ from datetime import datetime
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,7 +60,17 @@ async def crypto_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
     return text, crypto_menu()
 
 
-async def cmd_start(message: Message) -> None:
+async def cmd_start(message: Message, command: CommandObject | None = None, session: AsyncSession | None = None,
+                    access=None) -> None:
+    # Параметр ссылки t.me/бот?start=…: help из inline-режима, settings из группы
+    arg = (command.args or "").strip() if command else ""
+    if arg == "help":
+        await cmd_help(message)
+        return
+    if arg == "settings" and message.chat.type == "private" and session is not None and access is not None:
+        from .settings import cmd_settings  # settings импортирует edit отсюда
+        await cmd_settings(message, session, access)
+        return
     await message.answer(_("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка, А-Банка, Ощадбанка, ОТП Банка, "
                            "обменников и НБУ, сравниваю банки и показываю цены на металлы НБУ и криптовалюты. "
                            "Что я умею: /help") + "\n" + _("🌐 Язык: /language") + "\n\n" + _(MENU_TEXT),

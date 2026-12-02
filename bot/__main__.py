@@ -33,6 +33,7 @@ COMMANDS = [
 ]
 ADMIN_COMMANDS = COMMANDS + [
     ("users", "Пользователи бота"),
+    ("user", "Карточка пользователя: /user ID"),
     ("status", "Состояние бота"),
     ("ping", "Проверка связи с Telegram, базой и банками"),
     ("ban", "Заблокировать: /ban ID"),
@@ -87,6 +88,11 @@ async def main() -> None:
                           config.notify_new_users)
 
     await set_commands(bot, access.admins)
+    try:
+        # Для ссылок t.me/<бот>?start=…: кнопка настроек в группе ведёт в личный чат
+        dp["bot_username"] = (await bot.me()).username
+    except Exception:
+        log.warning("Не удалось узнать имя бота", exc_info=True)
 
     scheduler_task = asyncio.create_task(supervise(
         "планировщик",

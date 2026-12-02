@@ -79,5 +79,6 @@ def get_router() -> Router:
 def get_fallback_router() -> Router:
     """Последним: текст, который никто не понял."""
     router = Router()
-    router.message.register(msg_unknown, F.text & ~F.text.startswith("/"))
+    # Только в личке: в группе, где бот видит все сообщения, он отвечал бы на каждую реплику
+    router.message.register(msg_unknown, F.text & ~F.text.startswith("/"), F.chat.type == "private")
     return router
