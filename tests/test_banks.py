@@ -113,7 +113,7 @@ def test_source_groups():
     assert bank_sources("privat") == [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS]
     assert bank_sources("ukrsib") == [Source.UKRSIB_CASH, Source.UKRSIB_CARD]
     assert kind_sources("cash") == [Source.PRIVAT_CASH, Source.PUMB_CASH, Source.UKRSIB_CASH, Source.ABANK_CASH,
-                                    Source.OSCHAD_CASH]
+                                    Source.OSCHAD_CASH, Source.EXCHANGE]
     assert kind_sources("card") == [Source.PRIVAT_CASHLESS, Source.MONO, Source.PUMB_CARD, Source.UKRSIB_CARD,
                                     Source.ABANK_CARD]
     assert all(len(s.value) <= 16 for s in Source)  # колонка в БД String(16)
@@ -233,3 +233,35 @@ def test_oschad_in_menus():
     assert bank_sources("oschad") == [Source.OSCHAD_CASH]
     texts = [b.text for row in rates_menu(Source.OSCHAD_CASH).inline_keyboard for b in row]
     assert "✅ Ощадбанк" in texts and "Наличный" not in " ".join(texts)  # один курс, без переключателя
+
+
+# --- Обменники: таблица «Средний курс в обменных пунктах» с minfin.com.ua/currency/, 02.12.2026 --
+
+MINFIN_PAGE = (__import__("pathlib").Path(__file__).parent / "fixtures" / "minfin_exchange.html").read_text(encoding="utf-8")
+
+
+def test_minfin_exchange_real_page():
+    got = sites.parse_minfin_exchange(MINFIN_PAGE)
+    assert {r.ccy: (r.buy, r.sale) for r in got[Source.EXCHANGE]} == {
+        "USD": (D("45.05"), D("45.20")), "EUR": (D("49.35"), D("49.65")), "PLN": (D("11.00"), D("11.20")),
+        "GBP": (D("58.80"), D("59.69")), "CHF": (D("53.90"), D("54.73"))}
+
+
+def test_minfin_ignores_bank_table_before_exchangers():
+    bank_table = '<table><tr><td><a href="/currency/usd/">USD</a></td><td><div type="exchanger">40,00</div></td>' \
+                 '<td><div type="exchanger">41,00</div></td></tr></table>'
+    got = sites.parse_minfin_exchange(bank_table + MINFIN_PAGE)
+    assert got[Source.EXCHANGE][0].buy == D("45.05")
+
+
+def test_minfin_without_block_or_rows():
+    with pytest.raises(sites.ParseError):
+        sites.parse_minfin_exchange("<html>Just a moment...</html>")
+    with pytest.raises(sites.ParseError):
+        sites.parse_minfin_exchange('<section id="CurrencyExchangeTable"><table></table></section>')
+
+
+def test_exchange_in_menus():
+    assert bank_sources("obmen") == [Source.EXCHANGE]
+    texts = [b.text for row in rates_menu(Source.EXCHANGE).inline_keyboard for b in row]
+    assert "✅ Обменники" in texts and "Наличный" not in " ".join(texts)
