@@ -55,6 +55,16 @@ def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
     return rates
 
 
+def rates_date(payload: list[dict]) -> date | None:
+    """На какую дату курсы в ответе (exchangedate первой понятной строки)."""
+    for item in payload:
+        try:
+            return datetime.strptime(item["exchangedate"], "%d.%m.%Y").date()
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
 async def fetch_all(session: aiohttp.ClientSession, on: date | None = None) -> list[dict]:
     """Все курсы НБУ на сегодня или на дату on."""
     params = {"json": ""} if on is None else {"date": f"{on:%Y%m%d}", "json": ""}

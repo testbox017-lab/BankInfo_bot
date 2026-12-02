@@ -36,6 +36,7 @@ from .i18n import _, use_lang
 from .keyboards import alert_message_menu
 from .messages import split_message
 from .monitoring import AdminNotifier, Health, check_sources, is_transient
+from .nbu_next import nbu_next_block
 from .services.models import CurrencyRate
 from .services.provider import DataProvider
 from .services.sources import Source, bank_title
@@ -185,9 +186,10 @@ async def build_digest(
         try:
             rates = await provider.rates(source)
             changes = await day_changes(provider, session, source, rates, now)
-            parts.append(format_rates(
-                rates, source, now, only=only, fetched_at=_fetched_at(provider, source), changes=changes
-            ))
+            text = format_rates(rates, source, now, only=only, fetched_at=_fetched_at(provider, source), changes=changes)
+            if source is Source.NBU:  # вечерняя сводка: курс на завтра, если НБУ его уже установил
+                text += await nbu_next_block(provider, rates, now, only)
+            parts.append(text)
         except Exception:
             log.exception("Дайджест: не удалось получить курсы %s", source.value)
     if digest_prefs.BEST in wanted:

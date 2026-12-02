@@ -110,6 +110,18 @@ def format_rates(
     return "\n".join(lines)
 
 
+def format_nbu_next(day, rates: list[CurrencyRate], today: list[CurrencyRate], only: list[str] | None = None) -> str:
+    """«📅 Курс НБУ на 03.12: USD 41.85 ▲0.15 …»: изменение относительно сегодняшнего официального курса."""
+    current = {r.ccy: r.sale for r in today}
+    lines = [_("<b>📅 Курс НБУ на {day}</b>").format(day=f"{day:%d.%m}")]
+    for r in rates:
+        if only is not None and r.ccy not in only:
+            continue
+        delta = r.sale - current[r.ccy] if r.ccy in current else None
+        lines.append(f"{FLAGS.get(r.ccy, '💱')} <b>{escape(r.ccy)}</b>: {rate_str(r.sale)}{change_str(delta)}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
 KIND_TITLES = {"cash": N_("наличные в отделении"), "card": N_("карта / онлайн")}
 
 

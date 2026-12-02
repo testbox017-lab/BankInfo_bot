@@ -13,6 +13,7 @@ from ..db import repo
 from ..formatting import format_crypto, format_metals, format_rates
 from ..i18n import _
 from ..keyboards import Nav, crypto_menu, main_menu, metals_menu, rates_menu
+from ..nbu_next import nbu_next_block
 from ..services.provider import DataProvider
 from ..services.sources import Source
 
@@ -34,6 +35,8 @@ async def rates_screen(
         now = datetime.now(KYIV)
         changes = await day_changes(provider, session, source, rates, now)
         text = format_rates(rates, source, now, fetched_at=fetched_at(provider, source), changes=changes)
+        if source is Source.NBU:
+            text += await nbu_next_block(provider, rates, now)
     except Exception:
         log.exception("Ошибка получения курсов: %s", source.value)
         text = _(ERROR_TEXT)
