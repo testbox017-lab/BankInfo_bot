@@ -46,7 +46,8 @@ async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
 
 
 async def cmd_start(message: Message) -> None:
-    await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка и НБУ и цены на металлы НБУ.\n\n" + MENU_TEXT,
+    await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка и НБУ, сравниваю банки "
+                         "и показываю цены на металлы НБУ.\n\n" + MENU_TEXT,
                          reply_markup=main_menu())
 
 

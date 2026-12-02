@@ -3,7 +3,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
 from .services.models import CurrencyRate, MetalPrice
-from .services.sources import Source
+from .services import sites
+from .services.sources import BANK_TITLES, Source
 
 FLAGS = {
     "USD": "🇺🇸", "EUR": "🇪🇺", "PLN": "🇵🇱", "GBP": "🇬🇧", "CHF": "🇨🇭", "CZK": "🇨🇿",
@@ -54,12 +55,19 @@ def _name(ccy: str) -> str:
 STALE_AFTER = timedelta(minutes=15)
 
 
-def freshness_line(now: datetime, fetched_at: datetime | None) -> str:
+def stale_after(source: Source) -> timedelta:
+    """Сайты банков читаем раз в полчаса, поэтому и устаревшими их данные становятся позже."""
+    if source.bank in sites.SITES:
+        return timedelta(seconds=sites.MIN_TTL) + STALE_AFTER
+    return STALE_AFTER
+
+
+def freshness_line(now: datetime, fetched_at: datetime | None, stale: timedelta = STALE_AFTER) -> str:
     """«Обновлено 14:20» или предупреждение, что банк не отвечает и данные старые."""
     if fetched_at is None:
         return f"<i>Обновлено {now:%d.%m.%Y %H:%M}</i>"
     local = fetched_at.astimezone(now.tzinfo)
-    if now - fetched_at > STALE_AFTER:
+    if now - fetched_at > stale:
         when = f"{local:%H:%M}" if local.date() == now.date() else f"{local:%d.%m.%Y %H:%M}"
         return f"⚠️ <i>Источник сейчас не отвечает, показаны данные на {when}</i>"
     return f"<i>Обновлено {local:%d.%m.%Y %H:%M}</i>"
@@ -80,7 +88,75 @@ def format_rates(
     lines += [rate_line(r) for r in rates]
     if source is Source.MONO and any(r.buy == r.sale for r in rates):
         lines += ["", "<i>Где одно число, это кросс-курс Монобанка.</i>"]
-    lines += ["", freshness_line(now, fetched_at)]
+    lines += ["", freshness_line(now, fetched_at, stale_after(source))]
+    return "\n".join(lines)
+
+
+KIND_TITLES = {"cash": "наличные в отделении", "card": "карта / онлайн"}
+
+
+def _names(sources: list[Source]) -> str:
+    return ", ".join(BANK_TITLES[s.bank] for s in sources)
+
+
+Row = tuple[Source, CurrencyRate | None, datetime | None]
+
+
+def best_of(rows: list[Row], now: datetime) -> tuple[list[Source], Decimal, list[Source], Decimal] | None:
+    """(где дешевле купить, цена, где дороже продать, цена) среди свежих курсов с покупкой и продажей."""
+    fresh = [
+        (s, r) for s, r, at in rows
+        if r is not None and r.buy != r.sale and not (at is not None and now - at > stale_after(s))
+    ]
+    if not fresh:
+        return None
+    best_sale = min(r.sale for _, r in fresh)
+    best_buy = max(r.buy for _, r in fresh)
+    return [s for s, r in fresh if r.sale == best_sale], best_sale, [s for s, r in fresh if r.buy == best_buy], best_buy
+
+
+def format_compare(
+    ccy: str,
+    kind: str,
+    rows: list[tuple[Source, CurrencyRate | None, datetime | None]],
+    nbu: Decimal | None,
+    now: datetime,
+) -> str:
+    """Одна валюта во всех банках: таблица покупка/продажа и где выгоднее.
+
+    rows: (источник, курс или None, когда данные получены). Устаревшие данные помечаем
+    звёздочкой и не выбираем «лучшими».
+    """
+    lines = [f"<b>📊 {escape(ccy_name(ccy))}: {KIND_TITLES[kind]}</b>", ""]
+    width = max(len(BANK_TITLES[s.bank]) for s, _, _ in rows) if rows else 10
+    table = [f"{'Банк':<{width}} {'Покупка':>8} {'Продажа':>8}"]
+    stale_at: list[datetime] = []
+    for source, rate, fetched_at in rows:
+        name = BANK_TITLES[source.bank]
+        if rate is None:
+            table.append(f"{name:<{width}} {'—':>8} {'—':>8}")
+            continue
+        old = fetched_at is not None and now - fetched_at > stale_after(source)
+        mark = "*" if old else ""
+        table.append(f"{name:<{width}} {rate_str(rate.buy):>8} {rate_str(rate.sale):>8}{mark}")
+        if old:
+            stale_at.append(fetched_at)
+    lines.append("<pre>" + escape("\n".join(table)) + "</pre>")
+
+    best = best_of(rows, now)
+    if best:
+        cheapest, best_sale, dearest, best_buy = best
+        lines.append(f"🛒 Купить {ccy} дешевле всего: <b>{escape(_names(cheapest))}</b>, {rate_str(best_sale)}")
+        lines.append(f"💰 Продать {ccy} дороже всего: <b>{escape(_names(dearest))}</b>, {rate_str(best_buy)}")
+    else:
+        lines.append("Сейчас ни один банк не вернул свежий курс этой валюты.")
+    if nbu is not None:
+        lines.append(f"🏛 НБУ: {rate_str(nbu)}")
+    lines += ["", "<i>Покупка: банк покупает валюту у вас. Продажа: банк продаёт её вам.</i>"]
+    if stale_at:
+        oldest = min(stale_at).astimezone(now.tzinfo)
+        lines.append(f"<i>* банк сейчас не отвечает, показаны данные на {oldest:%d.%m %H:%M}</i>")
+    lines.append(f"<i>Обновлено {now:%d.%m.%Y %H:%M}</i>")
     return "\n".join(lines)
 
 

@@ -1,0 +1,157 @@
+"""Курсы банков, у которых нет открытого API: читаем страницу курсов на сайте банка.
+
+Разметку страниц банк может поменять в любой момент, поэтому разбираем не теги, а видимый
+текст страницы, и проверяем каждое число на правдоподобие. Если ничего не нашли, бросаем
+ParseError: кэш покажет прошлые данные, а мониторинг через час напишет админу.
+"""
+import logging
+import re
+from decimal import Decimal, InvalidOperation
+from html import unescape
+
+import aiohttp
+
+from .models import CurrencyRate
+from .sources import Source
+
+log = logging.getLogger(__name__)
+
+# Сайты банков отдают страницу браузерам; с «ботовым» User-Agent некоторые отвечают 403
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml",
+    "Accept-Language": "uk-UA,uk;q=0.9,ru;q=0.8",
+}
+MIN_TTL = 1800  # банки меняют курс на сайте пару раз в день, чаще читать незачем
+
+PUMB_URL = "https://about.pumb.ua/info/currency_converter"
+UKRSIB_URL = "https://ukrsibbank.com/currency-cash/"
+
+NUM = r"(\d{1,3}(?:[.,]\d{1,4})?)"
+
+
+class ParseError(Exception):
+    """На странице банка не нашлось ни одного курса: скорее всего, поменялась разметка."""
+
+
+def html_to_text(html: str) -> str:
+    """Видимый текст страницы одной строкой: без скриптов, стилей и тегов."""
+    html = re.sub(r"(?is)<(script|style|noscript|svg)\b.*?</\1>", " ", html)
+    html = re.sub(r"(?s)<!--.*?-->", " ", html)
+    text = unescape(re.sub(r"<[^>]+>", " ", html))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _num(raw: str) -> Decimal | None:
+    try:
+        return Decimal(raw.replace(",", "."))
+    except InvalidOperation:
+        return None
+
+
+def _rate(ccy: str, buy_raw: str, sale_raw: str) -> CurrencyRate | None:
+    """Пара покупка/продажа, если она похожа на курс: оба числа > 0, покупка не выше продажи, спред до 20%."""
+    buy, sale = _num(buy_raw), _num(sale_raw)
+    if buy is None or sale is None or buy <= 0 or sale <= 0 or buy > sale or sale > buy * Decimal("1.2"):
+        return None
+    return CurrencyRate(ccy=ccy, base_ccy="UAH", buy=buy, sale=sale)
+
+
+# --- ПУМБ ---------------------------------------------------------------------------------
+# На странице две таблицы: «тільки готівковий обмін» (USD, EUR, GBP, PLN) и «Комерційний курс»
+# (только USD, для операций с картой). Строка таблицы в тексте: «USD 45.10 45.70».
+# Коммерческий курс есть ещё и в атрибутах data-comcurrency-USDBuy / data-comcurrency-USDSell.
+
+PUMB_ROW = re.compile(r"\b(USD|EUR|GBP|PLN|CHF)\s+" + NUM + r"\s+" + NUM + r"\b")
+PUMB_ATTR = re.compile(r'data-comcurrency-([A-Z]{3})(Buy|Sell)\s*=\s*["\']?' + NUM, re.I)
+
+
+def parse_pumb(html: str) -> dict[Source, list[CurrencyRate]]:
+    text = html_to_text(html)
+    cash: dict[str, CurrencyRate] = {}
+    later: dict[str, CurrencyRate] = {}  # повторная строка той же валюты: это таблица коммерческого курса
+    for m in PUMB_ROW.finditer(text):
+        r = _rate(*m.groups())
+        if r is None:
+            continue
+        if r.ccy not in cash:
+            cash[r.ccy] = r
+        elif r.ccy not in later:
+            later[r.ccy] = r
+
+    attrs: dict[str, dict[str, str]] = {}
+    for ccy, side, value in PUMB_ATTR.findall(html):
+        attrs.setdefault(ccy.upper(), {})[side.lower()] = value
+    card: dict[str, CurrencyRate] = {}
+    for ccy, sides in attrs.items():
+        if "buy" in sides and "sell" in sides and (r := _rate(ccy, sides["buy"], sides["sell"])):
+            card[ccy] = r
+    if not card:
+        card = later
+
+    if not cash and not card:
+        raise ParseError("ПУМБ: на странице не найдено курсов")
+    return {Source.PUMB_CASH: list(cash.values()), Source.PUMB_CARD: list(card.values())}
+
+
+# --- Укрсиббанк ---------------------------------------------------------------------------
+# Для каждой валюты пять чисел с подписями: «Купівля online 45.02 Купівля готівкою 44.85
+# Продаж online 45.44 Продаж готівкою 45.45 НБУ 45.07». Если подписей рядом с числами нет,
+# берём числа по порядку, в котором их показывает сайт.
+
+UKRSIB_CCYS = ("USD", "EUR", "GBP", "CHF", "PLN", "CZK")
+UKRSIB_BLOCK = re.compile(r"\b(" + "|".join(UKRSIB_CCYS) + r")\b(.*?)(?=\b(?:" + "|".join(UKRSIB_CCYS) + r")\b|$)")
+UKRSIB_LABELS = {
+    "buy_card": r"Купівля\s+online",
+    "buy_cash": r"Купівля\s+готівкою",
+    "sale_card": r"Продаж\s+online",
+    "sale_cash": r"Продаж\s+готівкою",
+}
+
+
+def parse_ukrsib(html: str) -> dict[Source, list[CurrencyRate]]:
+    text = html_to_text(html)
+    cash: dict[str, CurrencyRate] = {}
+    card: dict[str, CurrencyRate] = {}
+    for m in UKRSIB_BLOCK.finditer(text):
+        ccy, body = m.group(1), m.group(2)[:400]
+        if ccy in cash or ccy in card:
+            continue
+        values = {}
+        for key, label in UKRSIB_LABELS.items():
+            lm = re.search(label + r"\s*:?\s*" + NUM, body, re.I)
+            if lm:
+                values[key] = lm.group(1)
+        if len(values) < 4:
+            nums = re.findall(r"(?<![\d.,])" + NUM + r"(?![\d.,])", body)
+            if len(nums) < 4:
+                continue
+            values = dict(zip(("buy_card", "buy_cash", "sale_card", "sale_cash"), nums))
+        if r := _rate(ccy, values["buy_cash"], values["sale_cash"]):
+            cash[ccy] = r
+        if r := _rate(ccy, values["buy_card"], values["sale_card"]):
+            card[ccy] = r
+    if not cash and not card:
+        raise ParseError("Укрсиббанк: на странице не найдено курсов")
+    return {Source.UKRSIB_CASH: list(cash.values()), Source.UKRSIB_CARD: list(card.values())}
+
+
+# --- общее --------------------------------------------------------------------------------
+
+SITES = {
+    "pumb": (PUMB_URL, parse_pumb),
+    "ukrsib": (UKRSIB_URL, parse_ukrsib),
+}
+
+
+async def fetch_page(session: aiohttp.ClientSession, url: str) -> str:
+    async with session.get(url, headers=BROWSER_HEADERS) as resp:
+        resp.raise_for_status()
+        return await resp.text(errors="replace")
+
+
+async def fetch_bank(session: aiohttp.ClientSession, bank: str) -> dict[Source, list[CurrencyRate]]:
+    url, parse = SITES[bank]
+    result = parse(await fetch_page(session, url))
+    log.info("%s: %s", bank, {s.value: [r.ccy for r in rates] for s, rates in result.items()})
+    return result

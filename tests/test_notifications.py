@@ -26,7 +26,7 @@ class FakeProvider:
 
     async def rates(self, source):
         spread = 0 if source is Source.NBU else 1
-        return [CurrencyRate(c, "UAH", v - spread, v) for c, v in self.sale[source].items()]
+        return [CurrencyRate(c, "UAH", v - spread, v) for c, v in self.sale.get(source, {}).items()]
 
     async def nbu_history(self, ccy, days, today):
         from datetime import timedelta

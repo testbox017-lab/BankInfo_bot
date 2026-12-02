@@ -6,7 +6,7 @@ from typing import Awaitable, Callable, TypeVar
 
 import aiohttp
 
-from . import mono, nbu, privat
+from . import mono, nbu, privat, sites
 from .cache import TTLCache
 from .models import CurrencyRate, MetalPrice
 from .sources import Source
@@ -57,6 +57,8 @@ class DataProvider:
             return "nbu:all"
         if source is Source.MONO:
             return "mono"
+        if source.bank in sites.SITES:
+            return f"site:{source.bank}"  # одна страница банка даёт и наличный, и карточный курс
         return f"privat:{source.value}"
 
     def freshness(self, source: Source) -> datetime | None:
@@ -76,6 +78,13 @@ class DataProvider:
             return await self._cache.get_or_fetch(
                 self._key(source), lambda: with_retry(lambda: mono.fetch_rates(session)), ttl=max(self._ttl, mono.MIN_TTL)
             )
+        if source.bank in sites.SITES:
+            page = await self._cache.get_or_fetch(
+                self._key(source),
+                lambda: with_retry(lambda: sites.fetch_bank(session, source.bank)),
+                ttl=max(self._ttl, sites.MIN_TTL),
+            )
+            return page.get(source, [])
         cash = source is Source.PRIVAT_CASH
         return await self._cache.get_or_fetch(
             self._key(source), lambda: with_retry(lambda: privat.fetch_rates(session, cash))
