@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
 from aiogram import Router
@@ -26,8 +27,18 @@ _render_lock = asyncio.Lock()  # pyplot не потокобезопасен
 CACHE = ChartCache()
 
 
+Hook = Callable[[], Awaitable[None]] | None
+
+
+async def _render(data: ChartData, title: str, before_render: Hook) -> bytes:
+    if before_render:
+        await before_render()  # рисование небыстрое: даём знать, что нажатие принято
+    async with _render_lock:
+        return await asyncio.to_thread(render, data, title, KYIV, _("UAH, построено {when}"))
+
+
 async def build_chart(
-    provider: DataProvider, session: AsyncSession, source: Source, ccy: str, days: int
+    provider: DataProvider, session: AsyncSession, source: Source, ccy: str, days: int, before_render: Hook = None,
 ) -> tuple[Entry | None, str]:
     """Картинка графика (из кэша или свежая) и подпись; None, если данных пока нет (в подписи объяснение)."""
     now = datetime.now(timezone.utc)
@@ -48,13 +59,13 @@ async def build_chart(
     key = chart_key(f"{get_lang()}|{title}", data)  # подписи на картинке зависят от языка
     entry = CACHE.get(key)
     if entry is None:
-        async with _render_lock:
-            png = await asyncio.to_thread(render, data, title, KYIV, _("UAH, построено {when}"))
-        entry = CACHE.put(key, png)
+        entry = CACHE.put(key, await _render(data, title, before_render))
     return entry, caption
 
 
-async def build_multi_chart(session: AsyncSession, src: str, ccy: str, days: int) -> tuple[Entry | None, str]:
+async def build_multi_chart(
+    session: AsyncSession, src: str, ccy: str, days: int, before_render: Hook = None,
+) -> tuple[Entry | None, str]:
     """Продажа одной валюты во всех банках одного вида (наличные или карта)."""
     kind = MULTI_CHARTS[src]
     now = datetime.now(timezone.utc)
@@ -70,9 +81,7 @@ async def build_multi_chart(session: AsyncSession, src: str, ccy: str, days: int
     key = chart_key(f"{get_lang()}|{title}", data)  # подписи на картинке зависят от языка
     entry = CACHE.get(key)
     if entry is None:
-        async with _render_lock:
-            png = await asyncio.to_thread(render, data, title, KYIV, _("UAH, построено {when}"))
-        entry = CACHE.put(key, png)
+        entry = CACHE.put(key, await _render(data, title, before_render))
     return entry, caption
 
 
@@ -96,23 +105,37 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
             pass
         await call.answer()
         return
+    answered = False
+
+    async def building() -> None:
+        # Telegram ждёт ответа на нажатие около 15 с; график на слабом сервере может рисоваться дольше
+        nonlocal answered
+        await call.answer(_("⏳ Строю график…"))
+        answered = True
+
+    async def finish(text: str | None = None, alert: bool = False) -> None:
+        if not answered:
+            await call.answer(text, show_alert=alert)
+        elif text and alert:  # на нажатие уже ответили: сообщаем обычным сообщением
+            await call.message.answer(text)
+
     try:
         if d.src in MULTI_CHARTS:
             ccy = d.ccy
-            entry, caption = await build_multi_chart(session, d.src, ccy, d.days)
+            entry, caption = await build_multi_chart(session, d.src, ccy, d.days, building)
             kb = multi_chart_menu(d.src, ccy, d.days)
         else:
             source = Source(d.src)
             currencies = [r.ccy for r in await provider.rates(source)]
             ccy = d.ccy if d.ccy in currencies else (currencies[0] if currencies else d.ccy)
-            entry, caption = await build_chart(provider, session, source, ccy, d.days)
+            entry, caption = await build_chart(provider, session, source, ccy, d.days, building)
             kb = chart_menu(source, ccy, d.days, currencies)
     except Exception:
         log.exception("Ошибка построения графика")
-        await call.answer(_(ERROR_TEXT), show_alert=True)
+        await finish(_(ERROR_TEXT), alert=True)
         return
     if entry is None:
-        await call.answer(caption, show_alert=True)
+        await finish(caption, alert=True)
         return
     if d.act == "new":
         sent = await call.message.answer_photo(_media(entry), caption=caption, reply_markup=kb)
@@ -123,10 +146,10 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
             # Нажали уже выбранный период или валюту: картинка та же, Telegram отвечает «not modified»
             if "not modified" not in str(e):
                 raise
-            await call.answer()
+            await finish()
             return
     _remember_file_id(entry, sent)
-    await call.answer()
+    await finish()
 
 
 async def cmd_chart(message: Message, provider: DataProvider, session: AsyncSession) -> None:

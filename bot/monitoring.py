@@ -11,7 +11,7 @@ from html import escape
 from pathlib import Path
 
 import aiohttp
-from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter, TelegramServerError
 from aiogram.types import ErrorEvent
 
 from .constants import ERROR_TEXT, KYIV
@@ -46,6 +46,15 @@ def is_transient(exc: BaseException) -> bool:
         seen.add(id(cur))
         cur = cur.__cause__ or cur.__context__
     return False
+
+
+# Ответ на нажатие кнопки опоздал (Telegram ждёт его ~15 с, а график на слабом сервере может строиться дольше)
+# или кнопку нажали в очень старом сообщении. Сам экран при этом уже обновлён, чинить нечего.
+STALE_QUERY = ("query is too old", "query id is invalid")
+
+
+def is_stale_query(exc: BaseException) -> bool:
+    return isinstance(exc, TelegramBadRequest) and any(m in str(exc).lower() for m in STALE_QUERY)
 
 
 class NetworkErrors:
@@ -145,6 +154,10 @@ async def check_sources(provider, health: Health, notifier: AdminNotifier, now: 
 async def on_error(event: ErrorEvent, notifier: AdminNotifier | None = None) -> bool:
     """Последний рубеж: логируем, отвечаем пользователю, пишем админу."""
     exc = event.exception
+    if is_stale_query(exc):
+        # Ответить на такое нажатие уже нельзя, а админу это не ошибка в коде
+        log.info("Опоздал с ответом на нажатие в обновлении %s: %s", event.update.update_id, exc)
+        return True
     if is_transient(exc):
         log.warning("Сетевой сбой в обновлении %s: %s: %s", event.update.update_id, type(exc).__name__, exc)
     else:

@@ -44,6 +44,6 @@ async def test_multi_chart_in_bot(env):  # noqa: F811
         await repo.add_snapshots(s, [snap(Source.PRIVAT_CASH, 0, "45.5"), snap(Source.PRIVAT_CASH, 30, "45.7"),
                                      snap(Source.PUMB_CASH, 0, "45.6"), snap(Source.PUMB_CASH, 40, "45.4")])
     await dp.feed_update(bot, cb(Chart(src="all_cash", ccy="USD", days=7, act="new").pack()))
-    photo = session.calls[-2]
+    photo = session.calls[-1]
     assert isinstance(photo, SendPhoto) and "во всех банках" in photo.caption
     assert "all_card" in str(photo.reply_markup)

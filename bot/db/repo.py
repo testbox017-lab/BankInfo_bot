@@ -87,6 +87,13 @@ async def mark_daily_sent(s: AsyncSession, user_ids: list[int], day: date) -> No
         await s.commit()
 
 
+async def restore_daily_sent(s: AsyncSession, previous: dict[int, date | None]) -> None:
+    """Возвращает last_daily_sent, как было до рассылки: сводка не дошла, следующий тик пришлёт её снова."""
+    for user_id, day in previous.items():
+        await s.execute(update(User).where(User.id == user_id).values(last_daily_sent=day))
+    await s.commit()
+
+
 async def disable_notifications(s: AsyncSession, chat_id: int) -> None:
     """Пользователь заблокировал бота: выключаем сводку и уведомления, чтобы не слать в пустоту."""
     ids = list(await s.scalars(select(User.id).where(User.chat_id == chat_id)))

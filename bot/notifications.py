@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from html import escape
 from typing import Protocol
@@ -34,7 +34,7 @@ from .history import prune as prune_history
 from .i18n import _, use_lang
 from .keyboards import alert_message_menu
 from .messages import split_message
-from .monitoring import AdminNotifier, Health, check_sources
+from .monitoring import AdminNotifier, Health, check_sources, is_transient
 from .services.models import CurrencyRate
 from .services.provider import DataProvider
 from .services.sources import Source, bank_title
@@ -43,6 +43,9 @@ log = logging.getLogger(__name__)
 
 # Пауза между сообщениями рассылки: Telegram разрешает ботам около 30 сообщений в секунду
 SEND_INTERVAL = 0.05
+
+# Итог отправки: доставлено (или ошибка, повтор которой не поможет), бот заблокирован, временный сбой
+SENT, BLOCKED, RETRY = "sent", "blocked", "retry"
 
 
 Allowed = Callable[[int], bool]
@@ -224,6 +227,7 @@ async def send_daily(
         users = [u for u in await repo.users_due_daily(s, now) if allowed is None or allowed(u.id)]
         if not users:
             return 0
+        user_prev = {u.id: u.last_daily_sent for u in users}
         # Помечаем до отправки: если бот упадёт посреди рассылки, второй раз не пришлём
         await repo.mark_daily_sent(s, [u.id for u in users], now.date())
         # Одинаковые настройки и язык -> один текст (курсы всё равно из кэша)
@@ -236,15 +240,29 @@ async def send_daily(
                 with use_lang(user.lang):
                     texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
             # Сводка со всеми банками и валютами длиннее лимита Telegram: шлем несколькими сообщениями
-            plan += [(user.chat_id, part) for part in split_message(texts[key])]
-    blocked = []
-    for i, (chat_id, text) in enumerate(plan):
+            plan += [(user, i == 0, user.chat_id, part) for i, part in enumerate(split_message(texts[key]))]
+    blocked: list[int] = []
+    retry: dict[int, date | None] = {}  # user_id -> прежнее last_daily_sent
+    failed_chats: set[int] = set()
+    for i, (user, first, chat_id, text) in enumerate(plan):
+        if not first and chat_id in failed_chats:
+            continue  # начало сводки не ушло: остальные части пришлём вместе с ним при повторе
         if i:
             await asyncio.sleep(SEND_INTERVAL)
-        if not await _safe_send(send, chat_id, text):
+        result = await _safe_send(send, chat_id, text)
+        if result == BLOCKED:
             blocked.append(chat_id)
+        elif result == RETRY and first:
+            # Сбой сети или Telegram: сводка не дошла. Возвращаем отметку, и следующий тик пришлёт её снова
+            # (не позже repo.DAILY_GRACE). Если не ушла только вторая часть, не повторяем: первая уже у человека
+            failed_chats.add(chat_id)
+            retry[user.id] = user_prev[user.id]
+    if retry:
+        async with sessionmaker() as s:
+            await repo.restore_daily_sent(s, retry)
+        log.warning("Сводка не дошла из-за сбоя, повторю на следующем тике: %s", sorted(retry))
     await _disable_blocked(sessionmaker, blocked)
-    return len(users)
+    return len(users) - len(retry)
 
 
 async def check_alerts(
@@ -287,8 +305,13 @@ async def check_alerts(
                     kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
             if sent:
                 await asyncio.sleep(SEND_INTERVAL)
-            if not await _safe_send(send, alert.user.chat_id, text, kb):
+            result = await _safe_send(send, alert.user.chat_id, text, kb)
+            if result == BLOCKED:
                 blocked.append(alert.user.chat_id)
+            elif result == RETRY:
+                # Сообщение не дошло из-за сбоя: уведомление не трогаем, пришлём на следующей проверке
+                log.warning("Уведомление %s не доставлено из-за сбоя, повторю позже", alert.id)
+                continue
             # Сохраняем сразу после отправки и запросом по id: если пользователь за это время сам удалил
             # или поменял уведомление, общий commit в конце упал бы и откатил всё, и разовые уведомления
             # пришли бы снова на следующей проверке
@@ -302,8 +325,9 @@ async def check_alerts(
     return sent
 
 
-async def _safe_send(send: Send, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
-    """False, только если пользователь заблокировал бота; прочие ошибки логируем."""
+async def _safe_send(send: Send, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> str:
+    """SENT: доставлено (или ошибка, которую повтор не исправит; она в логе), BLOCKED: пользователь заблокировал
+    бота, RETRY: сбой сети или Telegram, сообщение стоит отправить ещё раз позже."""
     try:
         try:
             await send(chat_id, text, reply_markup) if reply_markup else await send(chat_id, text)
@@ -314,10 +338,13 @@ async def _safe_send(send: Send, chat_id: int, text: str, reply_markup: InlineKe
             await send(chat_id, text, reply_markup) if reply_markup else await send(chat_id, text)
     except TelegramForbiddenError:
         log.info("Чат %s заблокировал бота", chat_id)
-        return False
-    except Exception:
+        return BLOCKED
+    except Exception as e:
+        if is_transient(e):
+            log.warning("Сбой связи при отправке в чат %s: %s: %s", chat_id, type(e).__name__, e)
+            return RETRY
         log.exception("Не удалось отправить сообщение в чат %s", chat_id)
-    return True
+    return SENT
 
 
 async def _disable_blocked(sessionmaker: async_sessionmaker, chat_ids: list[int]) -> None:
