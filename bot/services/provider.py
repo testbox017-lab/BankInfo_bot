@@ -147,6 +147,23 @@ class DataProvider:
         )
         return nbu.parse_rates(payload)
 
+    async def nbu_next(self, today: date) -> tuple[date, list[CurrencyRate]] | None:
+        """Курс НБУ на завтра, если НБУ его уже установил (обычно после обеда), иначе None.
+
+        Ответ на будущую дату проверяем по exchangedate: курс на другую дату за завтрашний не выдаём."""
+        day = today + timedelta(days=1)
+        session = await self._get_session()
+        try:
+            payload = await self._cache.get_or_fetch(
+                f"nbu:next:{day:%Y%m%d}", lambda: with_retry(lambda: nbu.fetch_all(session, day)), ttl=1800)
+        except Exception:
+            log.warning("НБУ: не удалось узнать курс на %s", day, exc_info=True)
+            return None
+        if not payload or nbu.rates_date(payload) != day:
+            return None
+        rates = nbu.parse_rates(payload)
+        return (day, rates) if rates else None
+
     async def metals(self) -> list[MetalPrice]:
         return nbu.parse_metals(await self._nbu_payload())
 
