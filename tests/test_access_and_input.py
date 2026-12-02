@@ -60,15 +60,13 @@ async def test_converter_stops_waiting_for_amount_after_leaving(env):  # noqa: F
     assert "2 500.00 UAH" in session.calls[-1].text  # в конвертере сумма считается
 
     await dp.feed_update(bot, cb(Nav(screen="menu").pack()))  # ушёл в меню
-    n = len(session.calls)
     await dp.feed_update(bot, msg("привет"))
-    assert len(session.calls) == n  # обычный текст больше не «Не понял сумму»
+    assert "Не понял сумму" not in session.calls[-1].text  # обычный текст больше не читается как сумма
 
     await dp.feed_update(bot, msg("/convert"))
     await dp.feed_update(bot, msg("/rates"))  # другая команда тоже выводит из конвертера
-    n = len(session.calls)
     await dp.feed_update(bot, msg("100"))
-    assert len(session.calls) == n
+    assert "Не понял сообщение" in session.calls[-1].text  # число без валюты вне конвертера: подсказка
 
 
 async def test_forged_callback_data_is_rejected_quietly(env):  # noqa: F811
