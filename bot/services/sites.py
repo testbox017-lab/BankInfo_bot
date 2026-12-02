@@ -182,12 +182,51 @@ def parse_abank(html: str) -> dict[Source, list[CurrencyRate]]:
     return {Source.ABANK_CASH: cash, Source.ABANK_CARD: card}
 
 
+# --- Ощадбанк ---------------------------------------------------------------------------
+# Страницы сайта закрыты проверкой Incapsula (ботам отдаётся только JavaScript-заглушка),
+# но страница «не найдено» отдаётся без неё и целиком: сайт на Nuxt кладёт в неё общие данные
+# шапки, а в шапке курс USD и EUR в отделениях:
+#   header:{currency:{USD:{out:{number:"45.45",...},in:{number:"44.95",...}},EUR:{...}}}
+# in: банк покупает валюту, out: продаёт. Других валют в шапке нет.
+
+OSCHAD_URL = "https://www.oschadbank.ua/api/currency-rate"  # несуществующий адрес: нужна именно страница 404
+OSCHAD_START = "header:{currency:{"
+OSCHAD_CCY = re.compile(r"\b([A-Z]{3}):\{")
+OSCHAD_SIDE = r'\b{side}:\{{number:"(\d{{1,3}}(?:\.\d{{1,4}})?)"'
+
+
+def parse_oschad(html: str) -> dict[Source, list[CurrencyRate]]:
+    start = html.find(OSCHAD_START)
+    cash: list[CurrencyRate] = []
+    if start >= 0:
+        start += len(OSCHAD_START)
+        end = html.find("}}}", start)  # конец объекта currency
+        block = html[start:end + 3 if end >= 0 else start + 1500]
+        heads = list(OSCHAD_CCY.finditer(block))
+        for i, m in enumerate(heads):
+            body = block[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(block)]
+            buy = re.search(OSCHAD_SIDE.format(side="in"), body)
+            sale = re.search(OSCHAD_SIDE.format(side="out"), body)
+            if buy and sale and (r := _rate(m.group(1), buy.group(1), sale.group(1))):
+                cash.append(r)
+    if not cash:
+        raise ParseError("Ощадбанк: в данных страницы не найдено курсов (возможно, вернулась заглушка Incapsula)")
+    return {Source.OSCHAD_CASH: cash}
+
+
+async def fetch_oschad_page(session: aiohttp.ClientSession, url: str) -> str:
+    """Страница 404 нам и нужна, поэтому код ответа не проверяем."""
+    async with session.get(url, headers=BROWSER_HEADERS) as resp:
+        return await resp.text(errors="replace")
+
+
 # --- общее --------------------------------------------------------------------------------
 
 SITES = {
     "pumb": (PUMB_URL, parse_pumb),
     "ukrsib": (UKRSIB_URL, parse_ukrsib),
     "abank": (ABANK_URL, parse_abank),
+    "oschad": (OSCHAD_URL, parse_oschad),
 }
 
 
@@ -199,6 +238,7 @@ async def fetch_page(session: aiohttp.ClientSession, url: str) -> str:
 
 async def fetch_bank(session: aiohttp.ClientSession, bank: str) -> dict[Source, list[CurrencyRate]]:
     url, parse = SITES[bank]
-    result = parse(await fetch_page(session, url))
+    fetch = fetch_oschad_page if bank == "oschad" else fetch_page
+    result = parse(await fetch(session, url))
     log.info("%s: %s", bank, {s.value: [r.ccy for r in rates] for s, rates in result.items()})
     return result
