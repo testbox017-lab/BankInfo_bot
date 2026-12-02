@@ -199,3 +199,58 @@ async def test_status_only_for_admins(sm):  # noqa: F811
     dp = build_dispatcher(FakeProvider(), sm, AccessControl(frozenset({1}), frozenset({1})))
     await dp.feed_update(bot, msg("/status"))
     assert "Состояние бота" in session.calls[-1].text
+
+
+async def test_transient_network_errors_alert_only_when_persistent(sm):  # noqa: F811
+    import aiohttp
+    from aiogram.exceptions import TelegramNetworkError
+
+    out, clock = Outbox(), Clock()
+    notifier = AdminNotifier(frozenset({1}), out, clock)
+    dp = build_dispatcher(FakeProvider(), sm, AccessControl(frozenset({1}), frozenset()), notifier)
+    errors: list[Exception] = []
+    flaky = Router()
+
+    async def fail(message):
+        raise errors.pop(0)
+
+    flaky.message.register(fail, Command("net"))
+    dp.include_router(flaky)
+    bot = Bot("42:TEST", session=RecordingSession())
+
+    # разовый обрыв связи с Telegram — админа не тревожим
+    errors.append(TelegramNetworkError(None, "Cannot connect to host api.telegram.org:443 [Connection reset by peer]"))
+    await dp.feed_update(bot, msg("/net"))
+    assert out.messages == []
+
+    # редкие сбои, разнесённые во времени, тоже не повод
+    for _ in range(4):
+        clock.t += 11 * 60
+        errors.append(aiohttp.ServerDisconnectedError())
+        await dp.feed_update(bot, msg("/net"))
+    assert out.messages == []
+
+    # а пять за несколько минут — уже проблема со связью
+    for _ in range(4):
+        clock.t += 60
+        errors.append(TimeoutError("timeout"))
+        await dp.feed_update(bot, msg("/net"))
+    assert len(out.messages) == 1 and "Проблемы со связью" in out.messages[0][1]
+
+    # обычная ошибка в коде по-прежнему приходит сразу
+    errors.append(KeyError("bug"))
+    await dp.feed_update(bot, msg("/net"))
+    assert len(out.messages) == 2 and "Ошибка в боте" in out.messages[1][1]
+
+
+def test_is_transient_follows_cause():
+    from bot.monitoring import is_transient
+
+    try:
+        try:
+            raise ConnectionResetError("reset")
+        except ConnectionResetError as e:
+            raise RuntimeError("wrapped") from e
+    except RuntimeError as wrapped:
+        assert is_transient(wrapped)
+    assert not is_transient(ValueError("bug"))
