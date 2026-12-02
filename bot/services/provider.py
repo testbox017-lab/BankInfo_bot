@@ -52,6 +52,13 @@ class DataProvider:
         # Последний непустой ответ каждого источника и когда он пришел (unix time). Нужен, когда
         # страница банка открылась, но одна из таблиц не разобралась: пустой список не считаем успехом.
         self._good: dict[Source, tuple[list[CurrencyRate], float | None]] = {}
+        # Последние курсы из истории в БД: показываем их, если сразу после перезапуска источник не отвечает
+        self._seed: dict[Source, tuple[list[CurrencyRate], float]] = {}
+
+    def seed(self, source: Source, rates: list[CurrencyRate], at: datetime) -> None:
+        """Курсы из истории на момент at; заменяются первым же успешным ответом источника."""
+        if rates:
+            self._seed[source] = (rates, at.timestamp())
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -75,8 +82,10 @@ class DataProvider:
         """
         if source is Source.NBU:
             ts = self._cache.fetched_at(self._key(source))
+        elif source in self._good:
+            ts = self._good[source][1]
         else:
-            ts = self._good[source][1] if source in self._good else None
+            ts = self._seed[source][1] if source in self._seed else None
         return datetime.fromtimestamp(ts, timezone.utc) if ts is not None else None
 
     async def _nbu_payload(self) -> list[dict]:
@@ -86,11 +95,18 @@ class DataProvider:
     async def rates(self, source: Source) -> list[CurrencyRate]:
         """Курсы источника. Пустой ответ: отдаем прошлые курсы (они помечаются устаревшими),
         а если их нет, бросаем EmptyRates, чтобы сбой был виден в мониторинге."""
-        rates = await self._fetch_rates(source)
+        try:
+            rates = await self._fetch_rates(source)
+        except Exception:
+            # Кэш пуст (бот только что перезапущен), а источник не ответил: курсы из истории лучше ошибки
+            if source in self._good or source not in self._seed:
+                raise
+            log.warning("%s не отвечает, показываю последние курсы из истории", source.value)
+            return self._seed[source][0]
         if rates:
             self._good[source] = (rates, self._cache.fetched_at(self._key(source)))
             return rates
-        good = self._good.get(source)
+        good = self._good.get(source) or self._seed.get(source)
         if good is None:
             raise EmptyRates(f"{source.value}: источник не вернул ни одного курса")
         log.warning("%s: источник вернул пустой список, показываю прошлые курсы", source.value)

@@ -29,6 +29,25 @@ async def prune(sessionmaker: async_sessionmaker, now: datetime) -> int:
     return removed
 
 
+async def seed_provider(sessionmaker: async_sessionmaker, provider: DataProvider) -> int:
+    """При запуске отдаёт провайдеру последние курсы из истории: если банк сразу после деплоя не ответит,
+    пользователь увидит их с пометкой времени, а не ошибку. Возвращает число источников."""
+    from .services.models import CurrencyRate
+
+    by_source: dict[str, list[RateSnapshot]] = {}
+    async with sessionmaker() as s:
+        for r in await repo.latest_snapshots(s):
+            by_source.setdefault(r.source, []).append(r)
+    seeded = 0
+    for source in RECORDED:
+        rows = by_source.get(source.value)
+        if rows:
+            rows.sort(key=lambda r: r.ccy)
+            provider.seed(source, [CurrencyRate(r.ccy, "UAH", r.buy, r.sale) for r in rows], max(_utc(r.ts) for r in rows))
+            seeded += 1
+    return seeded
+
+
 class HistoryRecorder:
     """Сохраняет курс в БД, только если он изменился с прошлой записи."""
 
