@@ -169,6 +169,30 @@ async def approved_ids(s: AsyncSession) -> set[int]:
     return set(await s.scalars(select(AccessRequest.user_id).where(AccessRequest.status == "approved")))
 
 
+async def denied_ids(s: AsyncSession) -> set[int]:
+    return set(await s.scalars(select(AccessRequest.user_id).where(AccessRequest.status == "denied")))
+
+
+async def ban_user(s: AsyncSession, user_id: int) -> AccessRequest:
+    """Закрывает доступ по Telegram ID, даже если человек не запрашивал доступ (нужно в открытом режиме)."""
+    req = await s.get(AccessRequest, user_id)
+    if req is None:
+        user = await s.get(User, user_id)
+        username = user.username if user else None
+        req = AccessRequest(
+            user_id=user_id, chat_id=user.chat_id if user else user_id,
+            name=f"@{username}" if username else str(user_id), username=username, status="denied",
+        )
+        s.add(req)
+        await s.flush()
+    await set_access_status(s, user_id, "denied")
+    return req
+
+
+async def new_users_since(s: AsyncSession, since: datetime) -> int:
+    return await s.scalar(select(func.count()).select_from(User).where(User.created_at >= since)) or 0
+
+
 async def approved_users(s: AsyncSession) -> list[AccessRequest]:
     res = await s.scalars(
         select(AccessRequest).where(AccessRequest.status == "approved").order_by(AccessRequest.name)

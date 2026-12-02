@@ -7,6 +7,7 @@ from .access import AccessControl, AccessMiddleware
 from .handlers import charts, common, compare, converter, quick, settings, status
 from .middlewares import ConverterStateReset, DbMiddleware
 from .monitoring import AdminNotifier, Health, on_error
+from .throttle import Throttle
 
 
 def build_dispatcher(
@@ -15,6 +16,7 @@ def build_dispatcher(
     access: AccessControl | frozenset[int],
     notifier: AdminNotifier | None = None,
     health: Health | None = None,
+    rate_limit_per_min: int = 0,
 ) -> Dispatcher:
     if not isinstance(access, AccessControl):
         access = AccessControl(frozenset(access), frozenset())
@@ -23,7 +25,11 @@ def build_dispatcher(
     gate = AccessMiddleware(access, sessionmaker)
     db = DbMiddleware(sessionmaker)
     reset = ConverterStateReset()
+    # Лимит первым: лишние нажатия отсекаются до запросов в БД. Админов не ограничиваем.
+    throttle = Throttle(rate_limit_per_min, exempt=frozenset(access.admins)) if rate_limit_per_min > 0 else None
     for observer in (dp.message, dp.callback_query):
+        if throttle:
+            observer.outer_middleware(throttle)
         observer.outer_middleware(gate)
         observer.outer_middleware(db)
         observer.outer_middleware(reset)

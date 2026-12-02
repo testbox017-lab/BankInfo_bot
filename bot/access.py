@@ -1,11 +1,16 @@
-"""Кто может пользоваться ботом: ALLOWED_USERS из .env плюс одобренные запросы из БД."""
+"""Кто может пользоваться ботом.
+
+Закрытый режим: ALLOWED_USERS и ADMIN_IDS из .env плюс одобренные запросы из БД.
+Открытый режим (PUBLIC_BOT=1): все, кроме заблокированных администратором.
+"""
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Any, Literal
 
 from aiogram import BaseMiddleware, Bot, F, Router
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, TelegramObject, User
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -29,6 +34,8 @@ class AccessControl:
         # Админы: ADMIN_IDS, а если не заданы, все из ALLOWED_USERS
         self.admins = admins or env_users
         self.approved: set[int] = set()
+        # Отклонённые и заблокированные: в открытом режиме это единственные, кому нельзя
+        self.blocked: set[int] = set()
         # Открыт для всех только по явному PUBLIC_BOT=1, а не потому, что списки в .env пустые
         self.public = public
 
@@ -39,9 +46,22 @@ class AccessControl:
     async def load(self, sessionmaker: async_sessionmaker) -> None:
         async with sessionmaker() as s:
             self.approved = await repo.approved_ids(s)
+            self.blocked = await repo.denied_ids(s)
 
     def allowed(self, user_id: int) -> bool:
-        return self.open_to_all or user_id in self.env_users or user_id in self.admins or user_id in self.approved
+        if user_id in self.admins:
+            return True
+        if self.open_to_all:
+            return user_id not in self.blocked
+        return user_id in self.env_users or user_id in self.approved
+
+    def grant(self, user_id: int) -> None:
+        self.approved.add(user_id)
+        self.blocked.discard(user_id)
+
+    def block(self, user_id: int) -> None:
+        self.approved.discard(user_id)
+        self.blocked.add(user_id)
 
     def is_admin(self, user_id: int) -> bool:
         return user_id in self.admins
@@ -129,13 +149,21 @@ def _label(u) -> str:
     return u.name + (f" @{u.username}" if u.username else "")
 
 
-def users_screen(users, env_users: frozenset[int], denied=()) -> tuple[str, InlineKeyboardMarkup]:
+def users_screen(
+    users, env_users: frozenset[int], denied=(), public: bool = False, counts: tuple[int, int, int] | None = None
+) -> tuple[str, InlineKeyboardMarkup]:
     lines = ["<b>Пользователи бота</b>", ""]
+    if public:
+        lines.append("🌍 Бот открыт для всех (PUBLIC_BOT=1). Заблокировать: <code>/ban ID</code>, вернуть: <code>/unban ID</code>.")
+        if counts:
+            total, day, week = counts
+            lines.append(f"Всего пользователей: {total}, новых за сутки: {day}, за неделю: {week}")
+        lines.append("")
     if env_users:
         lines.append("Из ALLOWED_USERS в .env: " + ", ".join(f"<code>{u}</code>" for u in sorted(env_users)))
     if users:
         lines += ["", "Одобрены через запрос (❌ закрыть доступ):"]
-    else:
+    elif not public:
         lines += ["", "Одобренных через запрос пока нет."]
     if denied:
         lines += ["", "Отклонены или отозваны (♻️ вернуть доступ):"]
@@ -149,7 +177,17 @@ def users_screen(users, env_users: frozenset[int], denied=()) -> tuple[str, Inli
 
 
 async def _users(session: AsyncSession, access: "AccessControl") -> tuple[str, InlineKeyboardMarkup]:
-    return users_screen(await repo.approved_users(session), access.env_users, await repo.denied_users(session))
+    counts = None
+    if access.public:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)  # created_at в базе без часового пояса, UTC
+        counts = (
+            (await repo.stats(session))["users"],
+            await repo.new_users_since(session, now - timedelta(days=1)),
+            await repo.new_users_since(session, now - timedelta(days=7)),
+        )
+    return users_screen(
+        await repo.approved_users(session), access.env_users, await repo.denied_users(session), access.public, counts
+    )
 
 
 async def cmd_users(message: Message, session: AsyncSession, access: AccessControl) -> None:
@@ -176,7 +214,7 @@ async def cb_admin(
         return
     if action == "revoke":
         await repo.set_access_status(session, uid, "denied")
-        access.approved.discard(uid)
+        access.block(uid)
         text, kb = await _users(session, access)
         await call.message.edit_text("Доступ закрыт.\n\n" + text, reply_markup=kb)
         await call.answer()
@@ -190,7 +228,7 @@ async def cb_admin(
     markup = None
     if action in ("approve", "restore"):
         await repo.set_access_status(session, uid, "approved")
-        access.approved.add(uid)
+        access.grant(uid)
         if action == "restore":
             text, kb = await _users(session, access)
             await call.message.edit_text(f"♻️ Доступ возвращён: {who}\n\n" + text, reply_markup=kb)
@@ -200,7 +238,7 @@ async def cb_admin(
         markup = main_menu()
     else:
         await repo.set_access_status(session, uid, "denied")
-        access.approved.discard(uid)
+        access.block(uid)
         await call.message.edit_text(f"🚫 Запрос отклонён: {who}, ID <code>{uid}</code>")
         note = "Администратор отклонил запрос на доступ."
     await call.answer()
@@ -210,8 +248,47 @@ async def cb_admin(
         log.exception("Не удалось сообщить пользователю %s о решении", uid)
 
 
+def _target_id(command: CommandObject) -> int | None:
+    arg = (command.args or "").strip()
+    return int(arg) if arg.isdigit() else None
+
+
+async def cmd_ban(message: Message, command: CommandObject, session: AsyncSession, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    uid = _target_id(command)
+    if uid is None:
+        await message.answer("Укажите Telegram ID: <code>/ban 123456789</code>. ID видно в /users и в уведомлениях об ошибках.")
+        return
+    if access.is_admin(uid):
+        await message.answer("Администратора заблокировать нельзя.")
+        return
+    await repo.ban_user(session, uid)
+    access.block(uid)
+    note = ""
+    if not access.public and uid in access.env_users:
+        note = "\nОн указан в ALLOWED_USERS и сохранит доступ, пока его ID не убрать из .env."
+    await message.answer(f"🚫 Пользователь <code>{uid}</code> заблокирован, его рассылка и уведомления удалены.{note}")
+
+
+async def cmd_unban(message: Message, command: CommandObject, session: AsyncSession, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    uid = _target_id(command)
+    if uid is None:
+        await message.answer("Укажите Telegram ID: <code>/unban 123456789</code>.")
+        return
+    if await repo.set_access_status(session, uid, "approved") is None:
+        await message.answer(f"Пользователь <code>{uid}</code> не был заблокирован.")
+        return
+    access.grant(uid)
+    await message.answer(f"♻️ Доступ для <code>{uid}</code> возвращён.")
+
+
 def get_router() -> Router:
     router = Router()
     router.message.register(cmd_users, Command("users"))
+    router.message.register(cmd_ban, Command("ban"))
+    router.message.register(cmd_unban, Command("unban"))
     router.callback_query.register(cb_admin, Access.filter(F.action.in_({"approve", "deny", "list", "revoke", "restore"})))
     return router

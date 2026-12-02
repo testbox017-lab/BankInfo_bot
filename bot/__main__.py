@@ -30,6 +30,8 @@ COMMANDS = [
 ADMIN_COMMANDS = COMMANDS + [
     BotCommand(command="users", description="Пользователи бота"),
     BotCommand(command="status", description="Состояние бота"),
+    BotCommand(command="ban", description="Заблокировать: /ban ID"),
+    BotCommand(command="unban", description="Разблокировать: /unban ID"),
 ]
 
 
@@ -68,7 +70,7 @@ async def main() -> None:
 
     notifier = AdminNotifier(access.admins, send)
     health = Health(hc_url=os.getenv("HC_URL", "").strip())
-    dp = build_dispatcher(provider, sessionmaker, access, notifier, health)
+    dp = build_dispatcher(provider, sessionmaker, access, notifier, health, config.rate_limit_per_min)
 
     await set_commands(bot, access.admins)
 
