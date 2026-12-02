@@ -89,7 +89,7 @@ async def main() -> None:
 
     scheduler_task = asyncio.create_task(supervise(
         "планировщик",
-        lambda: scheduler(sessionmaker, provider, send, config.alert_check_minutes, health, notifier),
+        lambda: scheduler(sessionmaker, provider, send, config.alert_check_minutes, health, notifier, access.allowed),
         notifier,
     ))
     try:

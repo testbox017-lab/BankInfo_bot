@@ -41,8 +41,10 @@ def _plain(html: str) -> str:
 
 async def inline_query(query: InlineQuery, provider: DataProvider, access: AccessControl) -> None:
     if not access.allowed(query.from_user.id):
-        await query.answer([], cache_time=CACHE_SECONDS, is_personal=True,
-                           button=InlineQueryResultsButton(text=_("🔑 Закрытый бот: запросить доступ"), start_parameter="access"))
+        # В открытом режиме сюда попадают только заблокированные: запрашивать доступ им незачем
+        button = None if access.public else InlineQueryResultsButton(
+            text=_("🔑 Закрытый бот: запросить доступ"), start_parameter="access")
+        await query.answer([], cache_time=CACHE_SECONDS, is_personal=True, button=button)
         return
     q = parse_query(query.query)
     if q is None:

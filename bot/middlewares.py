@@ -25,7 +25,13 @@ class DbMiddleware(BaseMiddleware):
             user: User | None = data.get("event_from_user")
             chat: Chat | None = data.get("event_chat")
             if user and chat:
-                row = await repo.upsert_user(session, user.id, chat.id, user.username, detect(user.language_code))
+                # Сводку и уведомления шлём в личку. Кнопка или команда в группе не должна
+                # перенаправить их в группу: там chat.id это id группы, а у лички он равен id пользователя
+                chat_id = chat.id
+                if chat.type != "private":
+                    saved = await repo.get_user(session, user.id)  # из identity map, upsert_user не спросит базу снова
+                    chat_id = saved.chat_id if saved else user.id
+                row = await repo.upsert_user(session, user.id, chat_id, user.username, detect(user.language_code))
                 if row.lang:
                     set_lang(row.lang)  # язык, выбранный в настройках, важнее языка Telegram
             elif user:  # inline-запрос: чата нет, язык берём из базы, если пользователь там есть

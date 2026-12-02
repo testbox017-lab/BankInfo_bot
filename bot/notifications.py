@@ -9,6 +9,7 @@ from typing import Protocol
 
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from . import best_alerts, digest_prefs
@@ -42,6 +43,9 @@ log = logging.getLogger(__name__)
 
 # Пауза между сообщениями рассылки: Telegram разрешает ботам около 30 сообщений в секунду
 SEND_INTERVAL = 0.05
+
+
+Allowed = Callable[[int], bool]
 
 
 class Send(Protocol):
@@ -211,10 +215,13 @@ async def build_digest(
     return _("☀️ <b>Ежедневная сводка</b>") + "\n\n" + "\n\n".join(parts)
 
 
-async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, now: datetime) -> int:
-    """now: время по Киеву. Шлёт и тем, чья сводка пропущена из-за перезапуска (до 3 часов назад)."""
+async def send_daily(
+    sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, now: datetime, allowed: Allowed | None = None
+) -> int:
+    """now: время по Киеву. Шлёт и тем, чья сводка пропущена из-за перезапуска (до 3 часов назад).
+    allowed: у кого сейчас есть доступ; без доступа (например, ID убрали из ALLOWED_USERS) не шлём."""
     async with sessionmaker() as s:
-        users = await repo.users_due_daily(s, now)
+        users = [u for u in await repo.users_due_daily(s, now) if allowed is None or allowed(u.id)]
         if not users:
             return 0
         # Помечаем до отправки: если бот упадёт посреди рассылки, второй раз не пришлём
@@ -240,11 +247,13 @@ async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, s
     return len(users)
 
 
-async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider, send: Send) -> int:
+async def check_alerts(
+    sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, allowed: Allowed | None = None
+) -> int:
     sent = 0
     blocked: list[int] = []
     async with sessionmaker() as s:
-        alerts = await repo.all_alerts(s)
+        alerts = [a for a in await repo.all_alerts(s) if allowed is None or allowed(a.user_id)]
         current: dict[str, dict[str, CurrencyRate]] = {}
         best: dict[str, dict[tuple[str, str], best_alerts.Best]] = {}
         now = datetime.now(KYIV)
@@ -280,12 +289,15 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
                 await asyncio.sleep(SEND_INTERVAL)
             if not await _safe_send(send, alert.user.chat_id, text, kb):
                 blocked.append(alert.user.chat_id)
+            # Сохраняем сразу после отправки и запросом по id: если пользователь за это время сам удалил
+            # или поменял уведомление, общий commit в конце упал бы и откатил всё, и разовые уведомления
+            # пришли бы снова на следующей проверке
             if one_shot:
-                await s.delete(alert)
-            else:
-                alert.baseline = value  # следующий порог считаем от нового значения
+                await s.execute(delete(Alert).where(Alert.id == alert.id))
+            else:  # следующий порог считаем от нового значения
+                await s.execute(update(Alert).where(Alert.id == alert.id).values(baseline=value))
+            await s.commit()
             sent += 1
-        await s.commit()
     await _disable_blocked(sessionmaker, blocked)
     return sent
 
@@ -330,15 +342,16 @@ async def tick(
     recorder: HistoryRecorder,
     health: Health | None = None,
     notifier: AdminNotifier | None = None,
+    allowed: Allowed | None = None,
 ) -> None:
     """Один тик планировщика (now по Киеву, с точностью до минуты). Шаги независимы: сбой одного не мешает другим."""
     steps: list[tuple[str, Callable[[], Awaitable[object]]]] = [
-        ("рассылка", lambda: send_daily(sessionmaker, provider, send, now)),
+        ("рассылка", lambda: send_daily(sessionmaker, provider, send, now, allowed)),
     ]
     if (now.hour * 60 + now.minute) % alert_every_minutes == 0:
         utc_now = now.astimezone(timezone.utc)
         steps += [
-            ("уведомления", lambda: check_alerts(sessionmaker, provider, send)),
+            ("уведомления", lambda: check_alerts(sessionmaker, provider, send, allowed)),
             ("история", lambda: recorder.record(sessionmaker, provider, utc_now)),
         ]
         if health and notifier:
@@ -361,6 +374,7 @@ async def scheduler(
     alert_every_minutes: int,
     health: Health | None = None,
     notifier: AdminNotifier | None = None,
+    allowed: Allowed | None = None,
 ) -> None:
     """Тикает раз в минуту: рассылка по расписанию, проверка порогов, история, пульс."""
     last_minute: datetime | None = None
@@ -371,7 +385,7 @@ async def scheduler(
             last_minute = now
             if health:
                 health.beat(now)
-            await tick(sessionmaker, provider, send, alert_every_minutes, now, recorder, health, notifier)
+            await tick(sessionmaker, provider, send, alert_every_minutes, now, recorder, health, notifier, allowed)
             if health:
                 await health.ping()
         await asyncio.sleep(60 - datetime.now(KYIV).second + 0.5)
