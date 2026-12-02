@@ -12,6 +12,7 @@ from .app import build_dispatcher
 from .config import load_config
 from .db.engine import make_engine, make_sessionmaker
 from .db.migrate import migrate
+from .history import seed_provider
 from .i18n import LANGS, N_, tr
 from .monitoring import AdminNotifier, Health
 from .notifications import scheduler, supervise
@@ -75,6 +76,10 @@ async def main() -> None:
 
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     provider = DataProvider(config.cache_ttl)
+    try:
+        log.info("Курсы из истории на случай недоступности банков: %s источников", await seed_provider(sessionmaker, provider))
+    except Exception:
+        log.warning("Не удалось загрузить последние курсы из истории", exc_info=True)
 
     access = AccessControl(config.allowed_users, config.admin_ids, config.public)
     await access.load(sessionmaker)

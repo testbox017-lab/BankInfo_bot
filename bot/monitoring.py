@@ -139,11 +139,11 @@ async def check_sources(provider, health: Health, notifier: AdminNotifier, now: 
         except Exception:
             pass  # ошибка уже в логе провайдера; судим по времени последнего успеха
         ok_at = freshness(source)
-        # Ни разу не ответил: отсчитываем час от запуска бота, а не тревожим сразу
-        is_down = now - (ok_at or health.started_at) > SOURCE_DOWN_AFTER
+        # Ни разу не ответил (или есть только курсы из истории): отсчитываем час от запуска бота
+        is_down = now - max(ok_at or health.started_at, health.started_at) > SOURCE_DOWN_AFTER
         if is_down and source not in health.down:
             health.down.add(source)
-            since = f"с {ok_at.astimezone(KYIV):%H:%M}" if ok_at else "с запуска бота"
+            since = f"с {ok_at.astimezone(KYIV):%H:%M}" if ok_at and ok_at >= health.started_at else "с запуска бота"
             await notifier.notify(f"source:{source.value}", f"⚠️ <b>{source.title}</b> не отвечает {since}. "
                                   "Бот показывает последние полученные данные.", force=True)
         elif not is_down and source in health.down:

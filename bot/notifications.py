@@ -1,7 +1,8 @@
 """Ежедневная рассылка и уведомления о смене курса."""
 import asyncio
+import functools
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from html import escape
@@ -360,6 +361,29 @@ async def _disable_blocked(sessionmaker: async_sessionmaker, chat_ids: list[int]
 PRUNE_AT = (4, 0)
 
 
+class Jobs:
+    """Шаги планировщика в фоне: долгая рассылка не задерживает проверку уведомлений и запись истории.
+    Шаг с тем же именем, пока предыдущий не закончился, не запускаем второй раз."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[str, asyncio.Task] = {}
+
+    def start(self, name: str, factory: Callable[[], Coroutine[object, object, None]]) -> bool:
+        task = self._tasks.get(name)
+        if task is not None and not task.done():
+            log.warning("Планировщик: шаг «%s» ещё идёт с прошлого раза, пропускаю", name)
+            return False
+        self._tasks[name] = asyncio.create_task(factory(), name=f"scheduler:{name}")
+        return True
+
+    async def wait(self) -> None:
+        await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+
+    def cancel(self) -> None:
+        for task in self._tasks.values():
+            task.cancel()
+
+
 async def tick(
     sessionmaker: async_sessionmaker,
     provider: DataProvider,
@@ -370,8 +394,10 @@ async def tick(
     health: Health | None = None,
     notifier: AdminNotifier | None = None,
     allowed: Allowed | None = None,
+    jobs: Jobs | None = None,
 ) -> None:
-    """Один тик планировщика (now по Киеву, с точностью до минуты). Шаги независимы: сбой одного не мешает другим."""
+    """Один тик планировщика (now по Киеву, с точностью до минуты). Шаги независимы: сбой одного не мешает другим.
+    jobs: запускать шаги в фоне (так работает бот); без него шаги выполняются по очереди (тесты)."""
     steps: list[tuple[str, Callable[[], Awaitable[object]]]] = [
         ("рассылка", lambda: send_daily(sessionmaker, provider, send, now, allowed)),
     ]
@@ -385,13 +411,20 @@ async def tick(
             steps.append(("источники", lambda: check_sources(provider, health, notifier, utc_now)))
     if (now.hour, now.minute) == PRUNE_AT:
         steps.append(("очистка истории", lambda: prune_history(sessionmaker, now.astimezone(timezone.utc))))
-    for name, step in steps:
+
+    async def run(name: str, step: Callable[[], Awaitable[object]]) -> None:
         try:
             await step()
         except Exception as e:
             log.exception("Планировщик: ошибка на шаге «%s»", name)
             if notifier:
                 await notifier.notify(f"scheduler:{name}", f"🛑 Планировщик, шаг «{name}»: <code>{escape(type(e).__name__)}</code>. Подробности в логах.")
+
+    for name, step in steps:
+        if jobs is None:
+            await run(name, step)
+        else:
+            jobs.start(name, functools.partial(run, name, step))
 
 
 async def scheduler(
@@ -406,16 +439,21 @@ async def scheduler(
     """Тикает раз в минуту: рассылка по расписанию, проверка порогов, история, пульс."""
     last_minute: datetime | None = None
     recorder = HistoryRecorder()
-    while True:
-        now = datetime.now(KYIV).replace(second=0, microsecond=0)
-        if now != last_minute:
-            last_minute = now
-            if health:
-                health.beat(now)
-            await tick(sessionmaker, provider, send, alert_every_minutes, now, recorder, health, notifier, allowed)
-            if health:
-                await health.ping()
-        await asyncio.sleep(60 - datetime.now(KYIV).second + 0.5)
+    jobs = Jobs()
+    try:
+        while True:
+            now = datetime.now(KYIV).replace(second=0, microsecond=0)
+            if now != last_minute:
+                last_minute = now
+                if health:
+                    health.beat(now)
+                await tick(sessionmaker, provider, send, alert_every_minutes, now, recorder, health, notifier, allowed,
+                           jobs)
+                if health:
+                    await health.ping()
+            await asyncio.sleep(60 - datetime.now(KYIV).second + 0.5)
+    finally:
+        jobs.cancel()
 
 
 async def supervise(name: str, factory: Callable[[], Awaitable[None]], notifier: AdminNotifier | None = None,
