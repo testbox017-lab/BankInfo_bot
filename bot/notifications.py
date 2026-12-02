@@ -17,7 +17,7 @@ from .comparison import collect
 from .constants import KYIV
 from .db import repo
 from .db.models import Alert
-from .formatting import FLAGS, best_of, ccy_name, format_metals, format_rates, money, rate_str
+from .formatting import FLAGS, best_of, ccy_name, format_crypto, format_metals, format_rates, money, rate_str
 from .history import HistoryRecorder
 from .keyboards import alert_message_menu
 from .monitoring import AdminNotifier, Health, check_sources
@@ -134,6 +134,12 @@ async def build_digest(
             parts.append(format_metals(metals, now, _fetched_at(provider, Source.NBU)))
         except Exception:
             log.exception("Дайджест: не удалось получить металлы")
+    if digest_prefs.CRYPTO in wanted:
+        try:
+            freshness = getattr(provider, "crypto_freshness", None)
+            parts.append(format_crypto(await provider.crypto(), now, freshness() if freshness else None))
+        except Exception:
+            log.exception("Дайджест: не удалось получить криптовалюты")
     if not parts:
         return "Не удалось получить данные для ежедневной рассылки."
     return "☀️ <b>Ежедневная сводка</b>\n\n" + "\n\n".join(parts)

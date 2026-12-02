@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import aiohttp
 
-from . import mono, nbu, privat, sites
+from . import crypto, mono, nbu, privat, sites
 from .cache import TTLCache
 from .models import CurrencyRate, MetalPrice
 from .sources import Source
@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 TIMEOUT = aiohttp.ClientTimeout(total=8)
 USER_AGENT = "BankInfoBot/1.0 (+https://github.com/testbox017-lab/BankInfo_bot)"
 RETRY_DELAY = 1.0
+CRYPTO_KEY = "crypto"
 
 
 def _retryable(e: BaseException) -> bool:
@@ -106,6 +107,28 @@ class DataProvider:
 
     async def metals(self) -> list[MetalPrice]:
         return nbu.parse_metals(await self._nbu_payload())
+
+    async def crypto(self) -> list[crypto.CryptoPrice]:
+        """Криптовалюты: CoinGecko, а если он не ответил, Binance (гривна по курсу НБУ). Кэш общий на всех."""
+        session = await self._get_session()
+
+        async def fetch() -> list[crypto.CryptoPrice]:
+            try:
+                return await with_retry(lambda: crypto.fetch_coingecko(session))
+            except Exception as e:
+                log.warning("CoinGecko не ответил (%s: %s), беру цены с Binance", type(e).__name__, e)
+            usd_uah = None
+            try:
+                usd_uah = next((r.sale for r in await self.rates(Source.NBU) if r.ccy == "USD"), None)
+            except Exception:
+                log.warning("Нет курса НБУ для пересчёта криптовалют в гривну")
+            return await with_retry(lambda: crypto.fetch_binance(session, usd_uah))
+
+        return await self._cache.get_or_fetch(CRYPTO_KEY, fetch, ttl=max(self._ttl, crypto.MIN_TTL))
+
+    def crypto_freshness(self) -> datetime | None:
+        ts = self._cache.fetched_at(CRYPTO_KEY)
+        return datetime.fromtimestamp(ts, timezone.utc) if ts is not None else None
 
     async def close(self) -> None:
         if self._session and not self._session.closed:

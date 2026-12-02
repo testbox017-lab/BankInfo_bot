@@ -3,6 +3,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
 from .services import sites
+from .services.crypto import MIN_TTL as CRYPTO_TTL
+from .services.crypto import CryptoPrice
 from .services.models import CurrencyRate, MetalPrice
 from .services.sources import BANK_TITLES, Source
 
@@ -184,4 +186,30 @@ def format_metals(metals: list[MetalPrice], now: datetime | None = None, fetched
         lines += ["", f"<i>Курс на {metals[0].date:%d.%m.%Y}</i>"]
         if now and fetched_at and now - fetched_at > STALE_AFTER:
             lines.append(freshness_line(now, fetched_at))
+    return "\n".join(lines)
+
+
+def crypto_price(value: Decimal) -> str:
+    """$97 000 у биткоина, $1.0003 у стейблкоина, $0.1234 у дешёвых монет."""
+    if value >= 1000:
+        return money(value, "1")
+    return money(value, "0.01" if value >= 10 else "0.0001")
+
+
+def _pct(change: Decimal | None) -> str:
+    if change is None:
+        return ""
+    q = change.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if q == 0:
+        return " · 0.0%"
+    return f" · {'▲' if q > 0 else '▼'}{abs(q)}%"
+
+
+def format_crypto(prices: list[CryptoPrice], now: datetime, fetched_at: datetime | None = None) -> str:
+    lines = ["<b>Криптовалюты</b>", ""]
+    for p in prices:
+        uah = f" · {money(p.uah, '1')} ₴" if p.uah is not None else ""
+        lines.append(f"<b>{escape(p.code)}</b> ({escape(p.name)}): ${crypto_price(p.usd)}{uah}{_pct(p.change_24h)}")
+    lines += ["", "<i>Изменение за 24 часа, к доллару. Источник: CoinGecko (запасной: Binance)</i>"]
+    lines.append(freshness_line(now, fetched_at, timedelta(seconds=CRYPTO_TTL) + STALE_AFTER))
     return "\n".join(lines)

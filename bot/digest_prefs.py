@@ -2,9 +2,10 @@
 from .services.sources import Source
 
 METALS = "metals"
+CRYPTO = "crypto"
 BEST = "best"  # строка «где выгоднее» по всем банкам
-SOURCE_KEYS = [s.value for s in Source] + [BEST, METALS]
-SOURCE_TITLES = {**{s.value: s.short for s in Source}, BEST: "Где выгоднее", METALS: "Металлы"}
+SOURCE_KEYS = [s.value for s in Source] + [BEST, METALS, CRYPTO]
+SOURCE_TITLES = {**{s.value: s.short for s in Source}, BEST: "Где выгоднее", METALS: "Металлы", CRYPTO: "Крипта"}
 # По умолчанию полные таблицы основных источников, остальные банки в строке «где выгоднее»
 DEFAULT_SOURCES = [Source.PRIVAT_CASH.value, Source.PRIVAT_CASHLESS.value, Source.MONO.value, Source.NBU.value,
                    BEST, METALS]

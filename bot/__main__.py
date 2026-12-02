@@ -23,6 +23,7 @@ COMMANDS = [
     BotCommand(command="rates", description="Курсы валют по банкам"),
     BotCommand(command="compare", description="Сравнение банков: где выгоднее"),
     BotCommand(command="metals", description="Цены на металлы НБУ"),
+    BotCommand(command="crypto", description="Курсы криптовалют"),
     BotCommand(command="convert", description="Конвертер валют"),
     BotCommand(command="chart", description="График курса"),
     BotCommand(command="help", description="Что умеет бот"),

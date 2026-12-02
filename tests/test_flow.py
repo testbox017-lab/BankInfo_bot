@@ -209,3 +209,14 @@ async def test_chart_nbu_sends_photo_and_bank_explains_missing_history(env):
     assert await rec.record(sm, p, t0 + timedelta(days=1)) == 1
     await dp.feed_update(bot, cb(Chart(src="mono", ccy="USD", days=7, act="new").pack()))
     assert isinstance(session.calls[-2], SendPhoto)
+
+
+async def test_crypto_command_and_button(env):
+    dp, bot, session, _ = env
+    await dp.feed_update(bot, msg("/crypto"))
+    assert "BTC" in session.calls[-1].text and "▲1.5%" in session.calls[-1].text
+    await dp.feed_update(bot, cb(Nav(screen="crypto").pack()))
+    edit = session.calls[-2]
+    assert "Криптовалюты" in edit.text
+    buttons = [b.text for row in edit.reply_markup.inline_keyboard for b in row]
+    assert "🔄 Обновить" in buttons
