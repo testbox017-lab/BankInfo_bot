@@ -80,8 +80,13 @@ class Conv(CallbackData, prefix="cv"):
         return v
 
 
+# График «все банки»: продажа одной валюты во всех банках одного вида на одном графике
+MULTI_CHARTS: dict[str, Literal["cash", "card"]] = {"all_cash": "cash", "all_card": "card"}
+MULTI_TITLES = {"all_cash": N_("💵 Наличные"), "all_card": N_("💳 Карта / онлайн")}
+
+
 class Chart(CallbackData, prefix="ch"):
-    src: str   # значение Source
+    src: str   # значение Source или all_cash / all_card
     ccy: str
     days: int
     act: Literal["new", "edit", "close"] = "edit"  # new: новое сообщение, edit: перерисовать, close: удалить
@@ -89,7 +94,7 @@ class Chart(CallbackData, prefix="ch"):
     @field_validator("src")
     @classmethod
     def _src(cls, v):
-        return _source(v)
+        return v if v in MULTI_CHARTS else _source(v)
 
     @field_validator("ccy")
     @classmethod
@@ -463,9 +468,29 @@ def chart_menu(source: Source, ccy: str, days: int, currencies: list[str]) -> In
     for c in currencies:
         kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Chart(src=source.value, ccy=c, days=days))
     sizes += [5] * (len(currencies) // 5) + ([len(currencies) % 5] if len(currencies) % 5 else [])
+    if source.kind in ("cash", "card"):
+        kb.button(text=_("📊 Все банки на одном графике"), callback_data=Chart(src=f"all_{source.kind}", ccy=_cmp_ccy(ccy), days=days))
+        sizes.append(1)
     kb.button(text=_("✖️ Закрыть"), callback_data=Chart(src=source.value, ccy=ccy, days=days, act="close"))
     sizes.append(1)
     kb.adjust(*sizes)
+    return kb.as_markup()
+
+
+def _cmp_ccy(ccy: str) -> str:
+    return ccy if ccy in COMPARE_CCYS else "USD"
+
+
+def multi_chart_menu(src: str, ccy: str, days: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for d, title in PERIOD_TITLES.items():
+        kb.button(text=("✅ " if d == days else "") + _(title), callback_data=Chart(src=src, ccy=ccy, days=d))
+    for c in COMPARE_CCYS:
+        kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Chart(src=src, ccy=c, days=days))
+    for key, title in MULTI_TITLES.items():
+        kb.button(text=("✅ " if key == src else "") + _(title), callback_data=Chart(src=key, ccy=ccy, days=days))
+    kb.button(text=_("✖️ Закрыть"), callback_data=Chart(src=src, ccy=ccy, days=days, act="close"))
+    kb.adjust(len(PERIOD_TITLES), len(COMPARE_CCYS), len(MULTI_TITLES), 1)
     return kb.as_markup()
 
 

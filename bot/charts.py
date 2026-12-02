@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from .history import ChartData  # noqa: E402
 
 # Палитра: первая серия синяя, вторая оранжевая; текст и сетка нейтральные
-SERIES_COLORS = ["#257de0", "#f47230"]
+SERIES_COLORS = ["#257de0", "#f47230", "#2ca02c", "#9467bd", "#d62728", "#8c564b", "#e377c2", "#17becf"]
 TEXT = "#191919"
 TEXT_MUTED = "#666666"
 GRID = "#e6e6e6"
@@ -24,7 +24,7 @@ def render(data: ChartData, title: str, tz, footer: str = "UAH, построен
     for series, color in zip(data.series, SERIES_COLORS, strict=False):
         xs = [x.astimezone(tz) for x in series.xs]
         ax.plot(xs, series.ys, color=color, linewidth=2, drawstyle="steps-post", label=series.label)
-        if series.ys:
+        if series.ys and len(data.series) <= 2:  # на графике всех банков подписи наложились бы
             ax.annotate(
                 f"{series.ys[-1]:.4f}".rstrip("0").rstrip(".") if series.ys[-1] < 1 else f"{series.ys[-1]:.2f}",
                 xy=(xs[-1], series.ys[-1]), xytext=(6, 0), textcoords="offset points",
@@ -49,7 +49,11 @@ def render(data: ChartData, title: str, tz, footer: str = "UAH, построен
     ax.tick_params(colors=TEXT_MUTED, labelsize=9, length=0)
     ax.yaxis.get_major_formatter().set_useOffset(False)
     if len(data.series) > 1:
-        ax.legend(loc="upper left", frameon=False, fontsize=10, labelcolor=TEXT, ncols=len(data.series))
+        if len(data.series) == 2:
+            ax.legend(loc="upper left", frameon=False, fontsize=10, labelcolor=TEXT, ncols=2)
+        else:  # все банки: легенда под графиком, чтобы не закрывать линии
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.09), frameon=False, fontsize=9, labelcolor=TEXT,
+                      ncols=min(len(data.series), 4))
     fig.text(0.99, 0.01, footer.format(when=f"{datetime.now(tz):%d.%m.%Y %H:%M}"), ha="right", fontsize=8, color=TEXT_MUTED)
 
     buf = io.BytesIO()

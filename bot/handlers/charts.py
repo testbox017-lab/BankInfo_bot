@@ -13,10 +13,11 @@ from ..chart_cache import ChartCache, Entry, chart_key
 from ..charts import has_enough_points, render
 from ..constants import ERROR_TEXT, KYIV
 from ..formatting import ccy_name
+from ..history import ChartData
 from ..i18n import _, get_lang
-from ..keyboards import PERIOD_TITLES, Chart, chart_menu
+from ..keyboards import MULTI_CHARTS, PERIOD_TITLES, Chart, chart_menu, multi_chart_menu
 from ..services.provider import DataProvider
-from ..services.sources import Source
+from ..services.sources import Source, kind_sources
 
 log = logging.getLogger(__name__)
 _render_lock = asyncio.Lock()  # pyplot не потокобезопасен
@@ -53,6 +54,28 @@ async def build_chart(
     return entry, caption
 
 
+async def build_multi_chart(session: AsyncSession, src: str, ccy: str, days: int) -> tuple[Entry | None, str]:
+    """Продажа одной валюты во всех банках одного вида (наличные или карта)."""
+    kind = MULTI_CHARTS[src]
+    now = datetime.now(timezone.utc)
+    data = await history.multi_chart_data(session, kind_sources(kind), ccy, days, now)
+    data.series = [s for s in data.series if has_enough_points(ChartData([s], data.start, data.end))]
+    if not data.series:
+        return None, _("История курсов банков пока короткая, загляните позже. За прошлые периоды есть график НБУ.")
+    kind_title = _("наличные") if kind == "cash" else _("карта / онлайн")
+    period = _(PERIOD_TITLES[days]).lower()
+    title = _("{ccy}/UAH · продажа, {kind} · {period}").format(ccy=ccy, kind=kind_title, period=period)
+    caption = _("📊 {ccy}: курс продажи во всех банках ({kind}), {period}").format(
+        ccy=ccy_name(ccy), kind=kind_title, period=period)
+    key = chart_key(f"{get_lang()}|{title}", data)  # подписи на картинке зависят от языка
+    entry = CACHE.get(key)
+    if entry is None:
+        async with _render_lock:
+            png = await asyncio.to_thread(render, data, title, KYIV, _("UAH, построено {when}"))
+        entry = CACHE.put(key, png)
+    return entry, caption
+
+
 def _media(entry: Entry) -> str | BufferedInputFile:
     return entry.file_id or BufferedInputFile(entry.png, filename="chart.png")
 
@@ -73,11 +96,17 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
             pass
         await call.answer()
         return
-    source = Source(d.src)
     try:
-        currencies = [r.ccy for r in await provider.rates(source)]
-        ccy = d.ccy if d.ccy in currencies else (currencies[0] if currencies else d.ccy)
-        entry, caption = await build_chart(provider, session, source, ccy, d.days)
+        if d.src in MULTI_CHARTS:
+            ccy = d.ccy
+            entry, caption = await build_multi_chart(session, d.src, ccy, d.days)
+            kb = multi_chart_menu(d.src, ccy, d.days)
+        else:
+            source = Source(d.src)
+            currencies = [r.ccy for r in await provider.rates(source)]
+            ccy = d.ccy if d.ccy in currencies else (currencies[0] if currencies else d.ccy)
+            entry, caption = await build_chart(provider, session, source, ccy, d.days)
+            kb = chart_menu(source, ccy, d.days, currencies)
     except Exception:
         log.exception("Ошибка построения графика")
         await call.answer(_(ERROR_TEXT), show_alert=True)
@@ -85,7 +114,6 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
     if entry is None:
         await call.answer(caption, show_alert=True)
         return
-    kb = chart_menu(source, ccy, d.days, currencies)
     if d.act == "new":
         sent = await call.message.answer_photo(_media(entry), caption=caption, reply_markup=kb)
     else:
