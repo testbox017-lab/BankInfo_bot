@@ -20,7 +20,7 @@ GRID = "#e6e6e6"
 def render(data: ChartData, title: str, tz) -> bytes:
     fig, ax = plt.subplots(figsize=(8, 4.5), dpi=120)
     fig.patch.set_facecolor("white")
-    for series, color in zip(data.series, SERIES_COLORS):
+    for series, color in zip(data.series, SERIES_COLORS, strict=False):
         xs = [x.astimezone(tz) for x in series.xs]
         ax.plot(xs, series.ys, color=color, linewidth=2, drawstyle="steps-post", label=series.label)
         if series.ys:

@@ -23,7 +23,8 @@ ISO_NUMERIC = {
 def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
     found: dict[str, CurrencyRate] = {}
     for item in payload:
-        ccy = ISO_NUMERIC.get(item.get("currencyCodeA"))
+        code = item.get("currencyCodeA")
+        ccy = ISO_NUMERIC.get(code) if isinstance(code, int) else None
         if ccy is None or item.get("currencyCodeB") != UAH:
             continue
         buy, sale = item.get("rateBuy"), item.get("rateSell")

@@ -9,7 +9,8 @@ from aiohttp import web
 
 from bot.formatting import format_metals, format_rates, freshness_line
 from bot.handlers.common import rates_screen
-from bot.services import nbu, privat, provider as provider_mod
+from bot.services import nbu, privat
+from bot.services import provider as provider_mod
 from bot.services.models import CurrencyRate, MetalPrice
 from bot.services.provider import DataProvider, with_retry
 from bot.services.sources import Source

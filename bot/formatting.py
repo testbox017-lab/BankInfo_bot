@@ -2,8 +2,8 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
-from .services.models import CurrencyRate, MetalPrice
 from .services import sites
+from .services.models import CurrencyRate, MetalPrice
 from .services.sources import BANK_TITLES, Source
 
 FLAGS = {
@@ -139,7 +139,7 @@ def format_compare(
         old = fetched_at is not None and now - fetched_at > stale_after(source)
         mark = "*" if old else ""
         table.append(f"{name:<{width}} {rate_str(rate.buy):>8} {rate_str(rate.sale):>8}{mark}")
-        if old:
+        if old and fetched_at is not None:
             stale_at.append(fetched_at)
     lines.append("<pre>" + escape("\n".join(table)) + "</pre>")
 

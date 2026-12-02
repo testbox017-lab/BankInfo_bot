@@ -1,26 +1,25 @@
 """Ежедневная рассылка и уведомления о смене курса."""
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from decimal import Decimal
 from html import escape
-from typing import Awaitable, Callable
-from zoneinfo import ZoneInfo
 
 from aiogram.exceptions import TelegramForbiddenError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from .comparison import collect
+from .constants import KYIV
 from .db import repo
 from .db.models import Alert
+from .formatting import FLAGS, best_of, ccy_name, format_metals, format_rates, money, rate_str
 from .history import HistoryRecorder
 from .monitoring import AdminNotifier, Health, check_sources
-from .comparison import collect
-from .formatting import FLAGS, best_of, ccy_name, format_metals, format_rates, money, rate_str
-from .services.sources import BANK_TITLES, Source
 from .services.provider import DataProvider
+from .services.sources import BANK_TITLES, Source
 
 log = logging.getLogger(__name__)
-KYIV = ZoneInfo("Europe/Kyiv")
 
 Send = Callable[[int, str], Awaitable[None]]
 

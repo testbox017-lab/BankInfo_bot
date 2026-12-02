@@ -142,12 +142,15 @@ tests/               # pytest
 
 ```bash
 pip install -r requirements-dev.txt
-pytest
+pytest                      # тесты
+pytest --cov=bot            # с покрытием
+ruff check .                # линтер
+mypy bot                    # проверка типов
 # те же тесты на настоящем PostgreSQL:
 TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo_test pytest
 ```
 
-Тесты автоматически запускаются в GitHub Actions на каждый pull request и push в `main`.
+Тесты, ruff и mypy автоматически запускаются в GitHub Actions на каждый pull request и push в `main`; отчёт о покрытии виден в сводке запуска. Dependabot раз в неделю предлагает обновления зависимостей отдельными PR.
 
 ## 🧬 Миграции базы
 

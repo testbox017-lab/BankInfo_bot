@@ -6,12 +6,13 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from ..constants import ERROR_TEXT
 from ..converter import convert, parse_amount
 from ..formatting import ccy_name, money, rate_str
-from ..keyboards import Conv, converter_menu
-from ..services.sources import Source
+from ..keyboards import Conv, Direction, converter_menu
 from ..services.provider import DataProvider
-from .common import ERROR_TEXT, edit
+from ..services.sources import Source
+from .common import edit
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ DEFAULT = {"src": Source.PRIVAT_CASH.value, "ccy": "USD", "dir": "buy"}
 
 
 async def converter_screen(
-    provider: DataProvider, src: str, ccy: str, direction: str, amount_text: str | None
+    provider: DataProvider, src: str, ccy: str, direction: Direction, amount_text: str | None
 ) -> tuple[str, InlineKeyboardMarkup | None, str]:
     """Возвращает текст, клавиатуру (None при ошибке) и фактически выбранную валюту."""
     source = Source(src)
@@ -57,7 +58,7 @@ async def converter_screen(
     )
 
 
-async def _remember(state: FSMContext, src: str, ccy: str, direction: str) -> None:
+async def _remember(state: FSMContext, src: str, ccy: str, direction: Direction) -> None:
     await state.set_state(ConvState.waiting_amount)
     await state.set_data({"src": src, "ccy": ccy, "dir": direction})
 
@@ -73,14 +74,15 @@ async def cb_converter(call: CallbackQuery, callback_data: Conv, provider: DataP
 
 
 async def cmd_converter(message: Message, provider: DataProvider, state: FSMContext) -> None:
-    text, kb, ccy = await converter_screen(provider, DEFAULT["src"], DEFAULT["ccy"], DEFAULT["dir"], None)
-    await _remember(state, DEFAULT["src"], ccy, DEFAULT["dir"])
+    text, kb, ccy = await converter_screen(provider, DEFAULT["src"], DEFAULT["ccy"], "buy", None)
+    await _remember(state, DEFAULT["src"], ccy, "buy")
     await message.answer(text, reply_markup=kb)
 
 
 async def msg_amount(message: Message, provider: DataProvider, state: FSMContext) -> None:
     data = {**DEFAULT, **await state.get_data()}
-    text, kb, _ = await converter_screen(provider, data["src"], data["ccy"], data["dir"], message.text)
+    direction: Direction = "sell" if data["dir"] == "sell" else "buy"
+    text, kb, _ = await converter_screen(provider, data["src"], data["ccy"], direction, message.text)
     await message.answer(text, reply_markup=kb)
 
 

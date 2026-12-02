@@ -18,7 +18,7 @@ class Source(str, Enum):
         return INFO[self]
 
     @property
-    def title(self) -> str:
+    def title(self) -> str:  # type: ignore[override]  # str.title() у значений не используется
         return INFO[self].title
 
     @property

@@ -2,8 +2,8 @@ import re
 from typing import Literal
 
 from aiogram.filters.callback_data import CallbackData
-from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardMarkup
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 from pydantic import field_validator, model_validator
 
 from .services.sources import BANKS, Source, bank_sources
@@ -11,6 +11,7 @@ from .services.sources import BANKS, Source, bank_sources
 # Callback-данные приходят от клиента, поэтому проверяем каждое поле: кнопка с неожиданными
 # данными просто не совпадёт ни с одним хендлером (её подхватит fallback «Кнопка устарела»).
 SOURCE_VALUES = {s.value for s in Source}
+Direction = Literal["buy", "sell"]
 CCY_RE = re.compile(r"^[A-Z]{3,5}$")
 
 
@@ -36,10 +37,14 @@ class Nav(CallbackData, prefix="nav"):
         return None if v is None else _source(v)
 
 
+CmpKind = Literal["cash", "card"]
+CMP_KINDS: list[tuple[CmpKind, str]] = [("cash", "💵 Наличные"), ("card", "💳 Карта / онлайн")]
+
+
 class Cmp(CallbackData, prefix="cmp"):
     """Экран сравнения: одна валюта во всех банках."""
     ccy: str
-    kind: Literal["cash", "card"] = "cash"
+    kind: CmpKind = "cash"
 
     @field_validator("ccy")
     @classmethod
@@ -51,7 +56,7 @@ class Conv(CallbackData, prefix="cv"):
     """Экран конвертера: источник курса, валюта, направление, сумма (если нажата готовая)."""
     src: str         # значение Source
     ccy: str
-    dir: Literal["buy", "sell"]  # buy: гривны -> валюта, sell: валюта -> гривны
+    dir: Direction  # buy: гривны -> валюта, sell: валюта -> гривны
     amount: str | None = None
 
     @field_validator("src")
@@ -236,7 +241,7 @@ CONV_SOURCES = [(s, s.short) for s in Source]
 CONV_AMOUNTS = ["100", "500", "1000", "5000"]
 
 
-def converter_menu(source: Source, ccy: str, direction: str, currencies: list[str]) -> InlineKeyboardMarkup:
+def converter_menu(source: Source, ccy: str, direction: Direction, currencies: list[str]) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     sizes = []
     for s, title in CONV_SOURCES:
@@ -245,7 +250,8 @@ def converter_menu(source: Source, ccy: str, direction: str, currencies: list[st
     for c in currencies:
         kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Conv(src=source.value, ccy=c, dir=direction))
     sizes += [5] * (len(currencies) // 5) + ([len(currencies) % 5] if len(currencies) % 5 else [])
-    for d, title in (("buy", f"UAH → {ccy}"), ("sell", f"{ccy} → UAH")):
+    directions: tuple[tuple[Direction, str], ...] = (("buy", f"UAH → {ccy}"), ("sell", f"{ccy} → UAH"))
+    for d, title in directions:
         kb.button(text=("✅ " if d == direction else "") + title, callback_data=Conv(src=source.value, ccy=ccy, dir=d))
     sizes.append(2)
     for a in CONV_AMOUNTS:
@@ -277,11 +283,11 @@ def chart_menu(source: Source, ccy: str, days: int, currencies: list[str]) -> In
 COMPARE_CCYS = ["USD", "EUR", "PLN", "GBP"]
 
 
-def compare_menu(ccy: str, kind: str) -> InlineKeyboardMarkup:
+def compare_menu(ccy: str, kind: CmpKind) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for c in COMPARE_CCYS:
         kb.button(text=("✅ " if c == ccy else "") + c, callback_data=Cmp(ccy=c, kind=kind))
-    for k, title in (("cash", "💵 Наличные"), ("card", "💳 Карта / онлайн")):
+    for k, title in CMP_KINDS:
         kb.button(text=("✅ " if k == kind else "") + title, callback_data=Cmp(ccy=ccy, kind=k))
     kb.button(text="🔄 Обновить", callback_data=Cmp(ccy=ccy, kind=kind))
     kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))

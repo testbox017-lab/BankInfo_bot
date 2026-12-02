@@ -1,0 +1,14 @@
+# Линтер: ruff check . (запускается в CI)
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC"]
+ignore = [
+    "E501",   # длинные строки: в боте много русских текстов, переносить их хуже, чем читать
+    "UP017",  # datetime.UTC вместо timezone.utc: дело вкуса
+    "UP042",  # Source(str, Enum) -> StrEnum меняет str() у значений, а они хранятся в БД
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["ASYNC109"]  # сигнатура make_request задана aiogram

@@ -3,7 +3,6 @@ import os
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -11,11 +10,11 @@ from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..access import AccessControl
+from ..constants import KYIV
 from ..db import repo
 from ..monitoring import Health
 from ..services.sources import Source
 
-KYIV = ZoneInfo("Europe/Kyiv")
 # Папка run/ из репозитория на сервере, примонтирована в контейнер только на чтение
 RUN_DIR = Path(os.getenv("RUN_DIR", "/app/run"))
 

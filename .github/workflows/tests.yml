@@ -25,8 +25,12 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements-dev.txt
+      - name: Линтер (ruff)
+        run: ruff check .
+      - name: Типы (mypy)
+        run: mypy bot
       - name: Тесты на SQLite
-        run: pytest -q
+        run: pytest -q --cov=bot --cov-report=term --cov-report=markdown-append:$GITHUB_STEP_SUMMARY
       - name: Тесты на PostgreSQL
         run: pytest -q
         env:

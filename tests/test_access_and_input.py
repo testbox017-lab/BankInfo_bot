@@ -1,7 +1,6 @@
 """Закрытый по умолчанию доступ, возврат доступа, сброс режима конвертера, проверка callback-данных."""
-from aiogram.methods import AnswerCallbackQuery, SendMessage
-
 import pytest
+from aiogram.methods import AnswerCallbackQuery, SendMessage
 
 from bot.access import Access, AccessControl
 from bot.app import build_dispatcher

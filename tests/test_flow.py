@@ -9,10 +9,10 @@ from aiogram.client.session.base import BaseSession
 from aiogram.methods import AnswerCallbackQuery, EditMessageMedia, EditMessageText, SendMessage, SendPhoto
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
+from bot.app import build_dispatcher
 from bot.db import repo
 from bot.db.engine import create_tables, make_engine, make_sessionmaker
 from bot.db.models import Base
-from bot.app import build_dispatcher
 from bot.keyboards import Nav, Settings
 from tests.test_notifications import FakeProvider
 
@@ -196,8 +196,9 @@ async def test_chart_nbu_sends_photo_and_bank_explains_missing_history(env):
     assert isinstance(answer, AnswerCallbackQuery) and "копится" in answer.text
 
     # после двух записей с разным курсом график по банку строится
-    from bot.history import HistoryRecorder
     from datetime import timedelta, timezone
+
+    from bot.history import HistoryRecorder
     from tests.test_notifications import FakeProvider
     rec, p = HistoryRecorder(), FakeProvider()
     t0 = datetime.now(timezone.utc) - timedelta(days=2)
