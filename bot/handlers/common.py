@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..changes import day_changes
-from ..constants import ERROR_TEXT, HELP_TEXT, KYIV, MENU_TEXT
+from ..constants import ERROR_TEXT, HELP_PRIVACY, HELP_TEXT, KYIV, MENU_TEXT
 from ..db import repo
 from ..formatting import format_crypto, format_metals, format_rates
 from ..i18n import _
@@ -79,7 +79,7 @@ async def cmd_start(message: Message, command: CommandObject | None = None, sess
 
 
 async def cmd_help(message: Message) -> None:
-    await message.answer(_(HELP_TEXT), reply_markup=main_menu())
+    await message.answer(_(HELP_TEXT) + "\n\n" + _(HELP_PRIVACY), reply_markup=main_menu())
 
 
 async def favourite(session: AsyncSession | None, user_id: int) -> Source:

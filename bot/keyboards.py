@@ -115,7 +115,7 @@ class Chart(CallbackData, prefix="ch"):
 class Settings(CallbackData, prefix="set"):
     action: Literal[
         "open", "daily", "daily_set", "alerts", "alert_del", "alert_new", "alert_kind", "alert_ccy", "alert_side",
-        "alert_thr", "alert_custom", "dg_src", "dg_ccy", "dg_wd", "lang", "lang_set",
+        "alert_thr", "alert_custom", "dg_src", "dg_ccy", "dg_wd", "lang", "lang_set", "delete_me",
     ]
     value: str | None = None
 
