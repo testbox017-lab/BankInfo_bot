@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from .db import repo
 from .db.models import RateSnapshot
 from .services.provider import DataProvider
-from .services.sources import Source
+from .services.sources import BANK_TITLES, Source
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +96,22 @@ async def bank_chart_data(s: AsyncSession, source: Source, ccy: str, days: int, 
     sale = Series("Курс" if single else "Продажа", xs, [float(r.sale) for r in rows])
     series = [sale] if single else [sale, Series("Покупка", xs, [float(r.buy) for r in rows])]
     return ChartData(series, start, now, _utc(first) if first else None)
+
+
+async def multi_chart_data(s: AsyncSession, sources: list[Source], ccy: str, days: int, now: datetime) -> ChartData:
+    """Курс продажи одной валюты в нескольких банках; банки без истории пропускаем."""
+    series: list[Series] = []
+    firsts: list[datetime] = []
+    start = now - timedelta(days=days)
+    for source in sources:
+        data = await bank_chart_data(s, source, ccy, days, now)
+        if not data.series or not data.series[0].xs:
+            continue
+        sale = data.series[0]
+        series.append(Series(BANK_TITLES[source.bank], sale.xs, sale.ys))
+        if data.since:
+            firsts.append(data.since)
+    return ChartData(series, start, now, min(firsts) if firsts else None)
 
 
 async def nbu_chart_data(provider: DataProvider, ccy: str, days: int, now: datetime) -> ChartData:
