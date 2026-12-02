@@ -44,6 +44,10 @@ class FakeProvider:
     async def metals(self):
         return [MetalPrice("XAU", "Золото", Decimal("170000"), datetime(2026, 12, 1).date())]
 
+    async def crypto(self):
+        from bot.services.crypto import CryptoPrice
+        return [CryptoPrice("BTC", "Bitcoin", Decimal("97000"), Decimal("4045000"), Decimal("1.5"))]
+
 
 @pytest.fixture
 async def sm():
@@ -141,3 +145,9 @@ async def test_alert_for_nbu_and_mono(sm):
     out = Outbox()
     assert await notifications.check_alerts(sm, FakeProvider(), out) == 1
     assert "НБУ" in out.messages[0][1] and "курс 41.00 → 41.70" in out.messages[0][1]
+
+
+async def test_digest_can_include_crypto():
+    from bot.constants import KYIV
+    text = await notifications.build_digest(FakeProvider(), datetime(2026, 12, 2, 9, 0, tzinfo=KYIV), sources=["crypto"])
+    assert "Криптовалюты" in text and "BTC" in text

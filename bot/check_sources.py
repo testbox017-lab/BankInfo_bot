@@ -6,8 +6,13 @@
 import asyncio
 import sys
 
+from .services import crypto
 from .services.provider import DataProvider
 from .services.sources import Source
+
+
+async def _binance(session):
+    return await crypto.fetch_binance(session, None)
 
 
 async def main() -> int:
@@ -23,6 +28,14 @@ async def main() -> int:
                 continue
             shown = ", ".join(f"{r.ccy} {r.buy}/{r.sale}" for r in rates[:6]) or "пусто"
             print(f"ok   {source.value:<12} {shown}")
+        for name, fetch in (("coingecko", crypto.fetch_coingecko), ("binance", _binance)):
+            try:
+                prices = await fetch(await provider._get_session())
+            except Exception as e:
+                failed += 1
+                print(f"FAIL {name:<12} {type(e).__name__}: {e}")
+                continue
+            print(f"ok   {name:<12} " + ", ".join(f"{p.code} ${p.usd} / {p.uah} грн" for p in prices[:4]))
     finally:
         await provider.close()
     return 1 if failed else 0

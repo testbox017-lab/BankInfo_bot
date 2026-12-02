@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..changes import day_changes
 from ..constants import ERROR_TEXT, HELP_TEXT, KYIV, MENU_TEXT
-from ..formatting import format_metals, format_rates
-from ..keyboards import Nav, main_menu, metals_menu, rates_menu
+from ..formatting import format_crypto, format_metals, format_rates
+from ..keyboards import Nav, crypto_menu, main_menu, metals_menu, rates_menu
 from ..services.provider import DataProvider
 from ..services.sources import Source
 
@@ -48,9 +48,20 @@ async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
     return text, metals_menu()
 
 
+async def crypto_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMarkup]:
+    try:
+        prices = await provider.crypto()
+        freshness = getattr(provider, "crypto_freshness", None)
+        text = format_crypto(prices, datetime.now(KYIV), freshness() if freshness else None)
+    except Exception:
+        log.exception("Ошибка получения курсов криптовалют")
+        text = ERROR_TEXT
+    return text, crypto_menu()
+
+
 async def cmd_start(message: Message) -> None:
     await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка, А-Банка, Ощадбанка и НБУ, сравниваю банки "
-                         "и показываю цены на металлы НБУ. Что я умею: /help\n\n" + MENU_TEXT,
+                         "и показываю цены на металлы НБУ и криптовалюты. Что я умею: /help\n\n" + MENU_TEXT,
                          reply_markup=main_menu())
 
 
@@ -66,6 +77,15 @@ async def cmd_rates(message: Message, provider: DataProvider, session: AsyncSess
 async def cmd_metals(message: Message, provider: DataProvider) -> None:
     text, kb = await metals_screen(provider)
     await message.answer(text, reply_markup=kb)
+
+
+async def cmd_crypto(message: Message, provider: DataProvider) -> None:
+    text, kb = await crypto_screen(provider)
+    await message.answer(text, reply_markup=kb)
+
+
+async def cb_crypto(call: CallbackQuery, provider: DataProvider) -> None:
+    await edit(call, *await crypto_screen(provider))
 
 
 async def cb_menu(call: CallbackQuery) -> None:
@@ -108,4 +128,6 @@ def get_router() -> Router:
     router.callback_query.register(cb_menu, Nav.filter(F.screen == "menu"))
     router.callback_query.register(cb_rates, Nav.filter(F.screen == "rates"))
     router.callback_query.register(cb_metals, Nav.filter(F.screen == "metals"))
+    router.message.register(cmd_crypto, Command("crypto"))
+    router.callback_query.register(cb_crypto, Nav.filter(F.screen == "crypto"))
     return router

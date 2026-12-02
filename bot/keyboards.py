@@ -30,7 +30,7 @@ def _ccy(v: str) -> str:
 
 
 class Nav(CallbackData, prefix="nav"):
-    screen: Literal["menu", "rates", "metals"]
+    screen: Literal["menu", "rates", "metals", "crypto"]
     kind: str | None = None  # для rates: значение Source (cash | cashless | mono | nbu)
 
     @field_validator("kind")
@@ -168,8 +168,9 @@ def main_menu() -> InlineKeyboardMarkup:
     kb.button(text="📊 Сравнение банков", callback_data=Cmp(ccy="USD", kind="cash"))
     kb.button(text="🥇 Металлы", callback_data=Nav(screen="metals"))
     kb.button(text="💱 Конвертер", callback_data=Conv(src=Source.PRIVAT_CASH.value, ccy="USD", dir="buy"))
+    kb.button(text="₿ Криптовалюты", callback_data=Nav(screen="crypto"))
     kb.button(text="⚙️ Рассылка и уведомления", callback_data=Settings(action="open"))
-    kb.adjust(2, 2, 1)
+    kb.adjust(2, 2, 1, 1)
     return kb.as_markup()
 
 
@@ -200,6 +201,14 @@ def rates_menu(source: Source) -> InlineKeyboardMarkup:
 def metals_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="🔄 Обновить", callback_data=Nav(screen="metals"))
+    kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
+    kb.adjust(2)
+    return kb.as_markup()
+
+
+def crypto_menu() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🔄 Обновить", callback_data=Nav(screen="crypto"))
     kb.button(text="⬅️ Меню", callback_data=Nav(screen="menu"))
     kb.adjust(2)
     return kb.as_markup()
