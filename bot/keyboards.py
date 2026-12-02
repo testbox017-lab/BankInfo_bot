@@ -183,7 +183,7 @@ def rates_menu(source: Source) -> InlineKeyboardMarkup:
         target = bank_sources(bank)[0]
         mark = "✅ " if source.bank == bank else ""
         kb.button(text=mark + title, callback_data=Nav(screen="rates", kind=target.value))
-    sizes = [3, len(BANKS) - 3]
+    sizes = _rows(len(BANKS), 4)
     variants = bank_sources(source.bank)
     if len(variants) > 1:
         for k in variants:

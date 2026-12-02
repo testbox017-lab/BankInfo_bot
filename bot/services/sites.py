@@ -1,4 +1,5 @@
 """Курсы банков, у которых нет открытого API: читаем страницу курсов на сайте банка.
+Сюда же средний курс обменников с Минфина: он устроен так же (страница, 30 минут кэша).
 
 Разметку страниц банк может поменять в любой момент, поэтому разбираем не теги, а видимый
 текст страницы, и проверяем каждое число на правдоподобие. Если ничего не нашли, бросаем
@@ -220,6 +221,37 @@ async def fetch_oschad_page(session: aiohttp.ClientSession, url: str) -> str:
         return await resp.text(errors="replace")
 
 
+# --- Обменники (Минфин) -------------------------------------------------------------------
+# Средний курс в обменных пунктах по всей Украине: блок «Средний курс в обменных пунктах»
+# на minfin.com.ua/currency/ (вкладка «Все» открыта по умолчанию, Минфин обновляет раз в час).
+# Таблица в секции id="CurrencyExchangeTable", строка валюты:
+#   <a href="/currency/usd/">USD</a> ... <div type="exchanger">45,05<div>…<p>-0.03</p>…</div></div>
+#   ... <div type="exchanger">45,20 …
+# Первое число покупка, второе продажа; изменение за сутки в <p> внутри ячейки не берём.
+
+MINFIN_URL = "https://minfin.com.ua/currency/"
+MINFIN_SECTION = 'id="CurrencyExchangeTable"'
+MINFIN_ROW = re.compile(r"(?is)<tr\b.*?</tr>")
+MINFIN_CCY = re.compile(r">\s*([A-Z]{3})\s*</a>")
+MINFIN_CELL = re.compile(r'<div[^>]*\btype="exchanger"[^>]*>\s*' + NUM)
+
+
+def parse_minfin_exchange(html: str) -> dict[Source, list[CurrencyRate]]:
+    start = html.find(MINFIN_SECTION)
+    if start < 0:
+        raise ParseError("Минфин: на странице нет блока курсов обменников (CurrencyExchangeTable)")
+    end = html.find("</table>", start)
+    table = html[start:end if end >= 0 else start + 20000]
+    rates: dict[str, CurrencyRate] = {}
+    for row in MINFIN_ROW.findall(table):
+        ccy, cells = MINFIN_CCY.search(row), MINFIN_CELL.findall(row)
+        if ccy and len(cells) >= 2 and ccy.group(1) not in rates and (r := _rate(ccy.group(1), cells[0], cells[1])):
+            rates[r.ccy] = r
+    if not rates:
+        raise ParseError("Минфин: в таблице обменников не найдено курсов")
+    return {Source.EXCHANGE: list(rates.values())}
+
+
 # --- общее --------------------------------------------------------------------------------
 
 SITES = {
@@ -227,6 +259,7 @@ SITES = {
     "ukrsib": (UKRSIB_URL, parse_ukrsib),
     "abank": (ABANK_URL, parse_abank),
     "oschad": (OSCHAD_URL, parse_oschad),
+    "obmen": (MINFIN_URL, parse_minfin_exchange),
 }
 
 

@@ -60,8 +60,8 @@ async def crypto_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
 
 
 async def cmd_start(message: Message) -> None:
-    await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка, А-Банка, Ощадбанка и НБУ, сравниваю банки "
-                         "и показываю цены на металлы НБУ и криптовалюты. Что я умею: /help\n\n" + MENU_TEXT,
+    await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка, А-Банка, Ощадбанка, обменников и НБУ, "
+                         "сравниваю банки и показываю цены на металлы НБУ и криптовалюты. Что я умею: /help\n\n" + MENU_TEXT,
                          reply_markup=main_menu())
 
 
