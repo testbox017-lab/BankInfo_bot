@@ -102,6 +102,25 @@ async def restore_daily_sent(s: AsyncSession, previous: dict[int, date | None]) 
     await s.commit()
 
 
+async def stop_user(s: AsyncSession, user_id: int) -> tuple[bool, int]:
+    """/stop: выключает сводку и удаляет уведомления. Возвращает (была ли сводка, сколько уведомлений удалено)."""
+    user = await s.get(User, user_id)
+    had_daily = bool(user and user.daily_time)
+    res = await s.execute(delete(Alert).where(Alert.user_id == user_id))
+    if user:
+        user.daily_time = None
+    await s.commit()
+    return had_daily, res.rowcount or 0  # type: ignore[attr-defined]
+
+
+async def delete_user(s: AsyncSession, user_id: int) -> None:
+    """/deleteme: удаляет пользователя и его уведомления. Запрос доступа и блокировку не трогаем:
+    иначе заблокированный мог бы так снять с себя бан."""
+    await s.execute(delete(Alert).where(Alert.user_id == user_id))
+    await s.execute(delete(User).where(User.id == user_id))
+    await s.commit()
+
+
 async def disable_notifications(s: AsyncSession, chat_id: int) -> None:
     """Пользователь заблокировал бота: выключаем сводку и уведомления, чтобы не слать в пустоту."""
     ids = list(await s.scalars(select(User.id).where(User.chat_id == chat_id)))

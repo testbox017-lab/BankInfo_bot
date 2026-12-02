@@ -7,6 +7,7 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import best_alerts, digest_prefs
@@ -19,6 +20,7 @@ from ..i18n import _, get_lang, set_lang
 from ..keyboards import (
     TARGET_RE,
     BestAlert,
+    Nav,
     Settings,
     alert_ccy_menu,
     alert_custom_menu,
@@ -31,6 +33,7 @@ from ..keyboards import (
     best_threshold_menu,
     daily_menu,
     lang_menu,
+    main_menu,
     parse_spec,
     settings_menu,
 )
@@ -383,6 +386,33 @@ def in_group(call: CallbackQuery) -> bool:
     return call.message is not None and call.message.chat.type != "private"
 
 
+async def cmd_stop(message: Message, session: AsyncSession) -> None:
+    had_daily, alerts = await repo.stop_user(session, message.from_user.id)
+    if not had_daily and not alerts:
+        await message.answer(_("Сводка и уведомления и так выключены. Включить: /settings"))
+        return
+    await message.answer(
+        _("🔕 Готово: ежедневная сводка выключена, уведомлений удалено: {count}.").format(count=alerts) + "\n"
+        + _("Курсы и меню по-прежнему доступны: /menu. Включить снова: /settings"))
+
+
+async def cmd_deleteme(message: Message) -> None:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=_("🗑 Да, удалить мои данные"), callback_data=Settings(action="delete_me"))
+    kb.button(text=_("Отмена"), callback_data=Nav(screen="menu"))
+    kb.adjust(1)
+    await message.answer(
+        _("Удалить ваши данные из бота? Удалятся настройки сводки, язык, любимый банк и все уведомления.\n"
+          "Курсы смотреть можно будет и дальше, но бот снова запомнит вас, когда вы ему напишете."),
+        reply_markup=kb.as_markup())
+
+
+async def cb_delete_me(call: CallbackQuery, session: AsyncSession, state: FSMContext) -> None:
+    await repo.delete_user(session, call.from_user.id)
+    await state.clear()
+    await edit(call, _("🗑 Ваши данные удалены."), main_menu())
+
+
 LANG_PROMPT = "🌐 Выберите язык / Оберіть мову:"
 
 
@@ -428,6 +458,9 @@ def get_router() -> Router:
     router.callback_query.register(cb_lang, Settings.filter(F.action == "lang"))
     router.callback_query.register(cb_lang_set, Settings.filter(F.action == "lang_set"))
     router.message.register(cmd_settings, Command("settings"), F.chat.type == "private")
+    router.callback_query.register(cb_delete_me, Settings.filter(F.action == "delete_me"))
+    router.message.register(cmd_stop, Command("stop"), F.chat.type == "private")
+    router.message.register(cmd_deleteme, Command("deleteme"), F.chat.type == "private")
     router.message.register(cmd_language, Command("language"))
     router.message.register(cmd_language, Command("lang"))
     return router
