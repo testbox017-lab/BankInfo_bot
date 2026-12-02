@@ -5,13 +5,14 @@ from .services.sources import INFO, Source
 METALS = "metals"
 CRYPTO = "crypto"
 BEST = "best"  # строка «где выгоднее» по всем банкам
-SOURCE_KEYS = [s.value for s in Source] + [BEST, METALS, CRYPTO]
+WEEK = "week"  # по понедельникам: изменение курсов за неделю
+SOURCE_KEYS = [s.value for s in Source] + [BEST, METALS, CRYPTO, WEEK]
 # Выводить через _(): SOURCE_TITLES[key] это русский текст-ключ перевода
 SOURCE_TITLES = {**{s.value: INFO[s].short for s in Source}, BEST: N_("Где выгоднее"), METALS: N_("Металлы"),
-                 CRYPTO: N_("Крипта")}
+                 CRYPTO: N_("Крипта"), WEEK: N_("Итоги недели (пн)")}
 # По умолчанию полные таблицы основных источников, остальные банки в строке «где выгоднее»
 DEFAULT_SOURCES = [Source.PRIVAT_CASH.value, Source.PRIVAT_CASHLESS.value, Source.MONO.value, Source.NBU.value,
-                   BEST, METALS]
+                   BEST, METALS, WEEK]
 # В сводке только основные валюты, иначе сообщение слишком длинное
 DEFAULT_CCYS = ["USD", "EUR", "PLN", "GBP"]
 CCY_OPTIONS = ["USD", "EUR", "PLN", "GBP", "CHF", "CZK"]

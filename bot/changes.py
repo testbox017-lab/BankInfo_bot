@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 
 
 async def day_changes(
-    provider, session: AsyncSession | None, source: Source, rates: list[CurrencyRate], now: datetime
+    provider, session: AsyncSession | None, source: Source, rates: list[CurrencyRate], now: datetime, days: int = 1
 ) -> dict[str, Decimal]:
     """{валюта: изменение курса продажи (у НБУ официального) за сутки}. Пусто, если сравнить не с чем.
 
@@ -25,11 +25,11 @@ async def day_changes(
             nbu_rates_on = getattr(provider, "nbu_rates_on", None)
             if nbu_rates_on is None:
                 return {}
-            before = {r.ccy: r.sale for r in await nbu_rates_on(now.date() - timedelta(days=1))}
+            before = {r.ccy: r.sale for r in await nbu_rates_on(now.date() - timedelta(days=days))}
         else:
             if session is None:
                 return {}
-            day_ago = (now - timedelta(days=1)).astimezone(timezone.utc)
+            day_ago = (now - timedelta(days=days)).astimezone(timezone.utc)
             snapshots = await repo.rates_at(session, source.value, day_ago)
             before = {ccy: snap.sale for ccy, snap in snapshots.items()}
     except Exception:
