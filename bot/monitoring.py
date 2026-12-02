@@ -1,7 +1,9 @@
 """Мониторинг: ошибки и сбои источников уходят админам в Telegram, пульс для healthcheck и healthchecks.io."""
+import asyncio
 import logging
 import os
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -9,6 +11,7 @@ from html import escape
 from pathlib import Path
 
 import aiohttp
+from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
 from aiogram.types import ErrorEvent
 
 from .constants import ERROR_TEXT, KYIV
@@ -22,6 +25,43 @@ Send = Callable[[int, str], Awaitable[None]]
 HEARTBEAT_FILE = Path(os.getenv("HEARTBEAT_FILE", "/tmp/bankinfo-heartbeat"))
 SOURCE_DOWN_AFTER = timedelta(hours=1)  # сколько банк может не отвечать, прежде чем писать админу
 NOTIFY_EVERY = timedelta(minutes=30)    # одна и та же ошибка не чаще раза в 30 минут
+NETWORK_WINDOW = timedelta(minutes=10)  # окно, в котором считаем сетевые сбои
+NETWORK_ALERT_AFTER = 5                 # столько сбоев в окне — уже не разовый обрыв, пишем админу
+
+# Обрывы связи и перегрузка Telegram: бот сам переподключается, тревожить админа из-за одного такого не нужно
+TRANSIENT_ERRORS: tuple[type[BaseException], ...] = (
+    TelegramNetworkError, TelegramServerError, TelegramRetryAfter,
+    aiohttp.ClientConnectionError, aiohttp.ClientPayloadError,
+    ConnectionError, TimeoutError, asyncio.TimeoutError,
+)
+
+
+def is_transient(exc: BaseException) -> bool:
+    """Сетевой сбой (в том числе завёрнутый в другое исключение), а не ошибка в коде."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, TRANSIENT_ERRORS):
+            return True
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+class NetworkErrors:
+    """Считает сетевые сбои в скользящем окне: один-два — норма, много подряд — проблема."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._times: deque[float] = deque()
+
+    def add(self) -> int:
+        """Отмечает сбой и возвращает, сколько их было за последние NETWORK_WINDOW."""
+        now = self._clock()
+        self._times.append(now)
+        while self._times and now - self._times[0] > NETWORK_WINDOW.total_seconds():
+            self._times.popleft()
+        return len(self._times)
 
 
 class AdminNotifier:
@@ -32,6 +72,7 @@ class AdminNotifier:
         self._send = send
         self._clock = clock
         self._last: dict[str, float] = {}
+        self.network = NetworkErrors(clock)
 
     async def notify(self, key: str, text: str, force: bool = False) -> bool:
         now = self._clock()
@@ -104,7 +145,10 @@ async def check_sources(provider, health: Health, notifier: AdminNotifier, now: 
 async def on_error(event: ErrorEvent, notifier: AdminNotifier | None = None) -> bool:
     """Последний рубеж: логируем, отвечаем пользователю, пишем админу."""
     exc = event.exception
-    log.error("Необработанная ошибка в обновлении %s", event.update.update_id, exc_info=exc)
+    if is_transient(exc):
+        log.warning("Сетевой сбой в обновлении %s: %s: %s", event.update.update_id, type(exc).__name__, exc)
+    else:
+        log.error("Необработанная ошибка в обновлении %s", event.update.update_id, exc_info=exc)
     update = event.update
     try:
         # Middleware языка здесь уже отработал: язык берём по настройке Telegram
@@ -117,7 +161,16 @@ async def on_error(event: ErrorEvent, notifier: AdminNotifier | None = None) -> 
                 await update.message.answer(_(ERROR_TEXT))
     except Exception:
         log.warning("Не удалось сообщить пользователю об ошибке", exc_info=True)
-    if notifier:
+    if notifier and is_transient(exc):
+        # Разовый обрыв связи не стоит уведомления; пишем, только если сбои идут один за другим
+        count = notifier.network.add()
+        if count >= NETWORK_ALERT_AFTER:
+            minutes = int(NETWORK_WINDOW.total_seconds() // 60)
+            detail = escape(f"{type(exc).__name__}: {exc}"[:300])
+            await notifier.notify("network", f"📡 <b>Проблемы со связью</b>: {count} сетевых сбоев за {minutes} мин.\n"
+                                  f"Последний: <code>{detail}</code>\n\n"
+                                  "Проверьте сеть сервера и логи: <code>docker compose logs bot --tail 100</code>")
+    elif notifier:
         where = "кнопка" if update.callback_query else "сообщение"
         detail = escape(f"{type(exc).__name__}: {exc}"[:300])
         await notifier.notify(f"error:{type(exc).__name__}", f"🛑 <b>Ошибка в боте</b> ({where})\n<code>{detail}</code>\n\nПодробности в логах: <code>docker compose logs bot</code>")
