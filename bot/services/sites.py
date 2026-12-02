@@ -59,11 +59,14 @@ def _rate(ccy: str, buy_raw: str, sale_raw: str) -> CurrencyRate | None:
 
 # --- ПУМБ ---------------------------------------------------------------------------------
 # На странице две таблицы: «тільки готівковий обмін» (USD, EUR, GBP, PLN) и «Комерційний курс»
-# (только USD, для операций с картой). Строка таблицы в тексте: «USD 45.10 45.70».
-# Атрибуты data-comcurrency-* на странице не используем: на живом сайте в них лежит
-# наличный курс по всем валютам, а не коммерческий.
+# (только USD, для операций с картой). Строка наличной таблицы в тексте: «USD 45.10 45.70».
+# Ячейки коммерческого курса помечены атрибутами без значения:
+#   <td data-comcurrency-USDBuy>45.10</td> <td data-comcurrency-USDSell>45.60</td>
+# Наличная таблица на странице выводится не один раз, поэтому повторы строк не считаем
+# коммерческим курсом.
 
 PUMB_ROW = re.compile(r"\b(USD|EUR|GBP|PLN|CHF)\s+" + NUM + r"\s+" + NUM + r"\b")
+PUMB_COMMERCIAL = re.compile(r"<[a-z]+[^>]*\bdata-comcurrency-([A-Z]{3})(Buy|Sell)\b[^>]*>\s*" + NUM + r"\s*<", re.I)
 
 
 def parse_pumb(html: str) -> dict[Source, list[CurrencyRate]]:
@@ -80,7 +83,15 @@ def parse_pumb(html: str) -> dict[Source, list[CurrencyRate]]:
             cash[r.ccy] = r
         elif r.ccy not in later and r != cash[r.ccy]:
             later[r.ccy] = r
-    card = later
+    cells: dict[str, dict[str, str]] = {}
+    for ccy, side, value in PUMB_COMMERCIAL.findall(html):
+        cells.setdefault(ccy.upper(), {}).setdefault(side.lower(), value)
+    card: dict[str, CurrencyRate] = {}
+    for ccy, sides in cells.items():
+        if "buy" in sides and "sell" in sides and (r := _rate(ccy, sides["buy"], sides["sell"])):
+            card[ccy] = r
+    if not card:
+        card = later
 
     if not cash and not card:
         raise ParseError("ПУМБ: на странице не найдено курсов")
