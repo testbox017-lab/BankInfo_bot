@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import access as access_mod
 from .access import AccessControl, AccessMiddleware
-from .handlers import charts, common, compare, converter, inline, quick, settings, status
+from .handlers import charts, common, compare, converter, inline, ping, quick, settings, status
 from .middlewares import ConverterStateReset, DbMiddleware
 from .monitoring import AdminNotifier, Health, on_error
 from .throttle import Throttle
@@ -34,7 +34,7 @@ def build_dispatcher(
         observer.outer_middleware(db)
         observer.outer_middleware(reset)
     dp.include_routers(
-        access_mod.get_router(), status.get_router(), common.get_router(), settings.get_router(), charts.get_router(),
+        access_mod.get_router(), status.get_router(), ping.get_router(), common.get_router(), settings.get_router(), charts.get_router(),
         compare.get_router(), quick.get_router(), converter.get_router(), inline.get_router(), _fallback_router(),
         quick.get_fallback_router(),
     )
