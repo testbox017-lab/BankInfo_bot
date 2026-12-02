@@ -17,7 +17,17 @@ from .comparison import collect
 from .constants import KYIV
 from .db import repo
 from .db.models import Alert
-from .formatting import FLAGS, best_of, ccy_name, format_crypto, format_metals, format_rates, money, rate_str
+from .formatting import (
+    FLAGS,
+    best_of,
+    ccy_name,
+    change_str,
+    format_crypto,
+    format_metals,
+    format_rates,
+    money,
+    rate_str,
+)
 from .history import HistoryRecorder
 from .history import prune as prune_history
 from .keyboards import alert_message_menu
@@ -117,6 +127,32 @@ def _bank_names(sources: list[Source]) -> str:
     return ", ".join(BANK_TITLES[s.bank] for s in sources)
 
 
+# Итоги недели: основные валюты; банки из сводки пользователя, а если их там нет, Приват и НБУ
+WEEK_CCYS = ["USD", "EUR"]
+WEEK_FALLBACK = [Source.PRIVAT_CASH, Source.NBU]
+
+
+async def week_block(provider, session: AsyncSession | None, wanted: set[str], ccys: list[str], now: datetime) -> str:
+    """Курс продажи (у НБУ официальный) и изменение за 7 дней по каждому источнику из сводки."""
+    sources = [s for s in Source if s.value in wanted] or WEEK_FALLBACK
+    week_ccys = [c for c in WEEK_CCYS if c in ccys] or WEEK_CCYS
+    found: dict[str, list[str]] = {c: [] for c in week_ccys}
+    for source in sources:
+        try:
+            rates = {r.ccy: r for r in await provider.rates(source)}
+        except Exception:
+            log.warning("Итоги недели: нет курсов %s", source.value)
+            continue
+        changes = await day_changes(provider, session, source, list(rates.values()), now, days=7)
+        for c in week_ccys:
+            if c in rates and c in changes:
+                found[c].append(f"{escape(source.short)} {rate_str(rates[c].sale)}{change_str(changes[c]) or ' ='}")
+    lines = [f"{FLAGS.get(c, '')} <b>{c}</b>: " + " · ".join(items) for c, items in found.items() if items]
+    if not lines:
+        return ""
+    return "\n".join(["<b>📅 Итоги недели</b>", *lines, "", "<i>Курс продажи и изменение за 7 дней.</i>"])
+
+
 async def build_digest(
     provider: DataProvider,
     now: datetime,
@@ -157,6 +193,12 @@ async def build_digest(
             parts.append(format_crypto(await provider.crypto(), now, freshness() if freshness else None))
         except Exception:
             log.exception("Дайджест: не удалось получить криптовалюты")
+    if digest_prefs.WEEK in wanted and now.weekday() == 0:
+        try:
+            if week := await week_block(provider, session, wanted, only, now):
+                parts.append(week)
+        except Exception:
+            log.exception("Дайджест: не удалось посчитать итоги недели")
     if not parts:
         return "Не удалось получить данные для ежедневной рассылки."
     return "☀️ <b>Ежедневная сводка</b>\n\n" + "\n\n".join(parts)
