@@ -25,6 +25,7 @@ COMMANDS = [
     BotCommand(command="metals", description="Цены на металлы НБУ"),
     BotCommand(command="convert", description="Конвертер валют"),
     BotCommand(command="chart", description="График курса"),
+    BotCommand(command="help", description="Что умеет бот"),
 ]
 ADMIN_COMMANDS = COMMANDS + [
     BotCommand(command="users", description="Пользователи бота"),

@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..changes import day_changes
-from ..constants import ERROR_TEXT, KYIV, MENU_TEXT
+from ..constants import ERROR_TEXT, HELP_TEXT, KYIV, MENU_TEXT
 from ..formatting import format_metals, format_rates
 from ..keyboards import Nav, main_menu, metals_menu, rates_menu
 from ..services.provider import DataProvider
@@ -50,8 +50,12 @@ async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
 
 async def cmd_start(message: Message) -> None:
     await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка и НБУ, сравниваю банки "
-                         "и показываю цены на металлы НБУ.\n\n" + MENU_TEXT,
+                         "и показываю цены на металлы НБУ. Что я умею: /help\n\n" + MENU_TEXT,
                          reply_markup=main_menu())
+
+
+async def cmd_help(message: Message) -> None:
+    await message.answer(HELP_TEXT, reply_markup=main_menu())
 
 
 async def cmd_rates(message: Message, provider: DataProvider, session: AsyncSession) -> None:
@@ -98,6 +102,7 @@ def get_router() -> Router:
     router = Router()
     router.message.register(cmd_start, CommandStart())
     router.message.register(cmd_start, Command("menu"))
+    router.message.register(cmd_help, Command("help"))
     router.message.register(cmd_rates, Command("rates"))
     router.message.register(cmd_metals, Command("metals"))
     router.callback_query.register(cb_menu, Nav.filter(F.screen == "menu"))
