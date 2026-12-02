@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..changes import day_changes
 from ..constants import ERROR_TEXT, HELP_TEXT, KYIV, MENU_TEXT
 from ..formatting import format_crypto, format_metals, format_rates
+from ..i18n import _
 from ..keyboards import Nav, crypto_menu, main_menu, metals_menu, rates_menu
 from ..services.provider import DataProvider
 from ..services.sources import Source
@@ -34,7 +35,7 @@ async def rates_screen(
         text = format_rates(rates, source, now, fetched_at=fetched_at(provider, source), changes=changes)
     except Exception:
         log.exception("Ошибка получения курсов: %s", source.value)
-        text = ERROR_TEXT
+        text = _(ERROR_TEXT)
     return text, rates_menu(source)
 
 
@@ -44,7 +45,7 @@ async def metals_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
         text = format_metals(metals, datetime.now(KYIV), fetched_at(provider, Source.NBU))
     except Exception:
         log.exception("Ошибка получения металлов НБУ")
-        text = ERROR_TEXT
+        text = _(ERROR_TEXT)
     return text, metals_menu()
 
 
@@ -55,18 +56,19 @@ async def crypto_screen(provider: DataProvider) -> tuple[str, InlineKeyboardMark
         text = format_crypto(prices, datetime.now(KYIV), freshness() if freshness else None)
     except Exception:
         log.exception("Ошибка получения курсов криптовалют")
-        text = ERROR_TEXT
+        text = _(ERROR_TEXT)
     return text, crypto_menu()
 
 
 async def cmd_start(message: Message) -> None:
-    await message.answer("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка, А-Банка, Ощадбанка, обменников и НБУ, "
-                         "сравниваю банки и показываю цены на металлы НБУ и криптовалюты. Что я умею: /help\n\n" + MENU_TEXT,
+    await message.answer(_("Привет! Я показываю курсы ПриватБанка, Монобанка, ПУМБ, Укрсиббанка, А-Банка, Ощадбанка, "
+                           "обменников и НБУ, сравниваю банки и показываю цены на металлы НБУ и криптовалюты. "
+                           "Что я умею: /help") + "\n" + _("🌐 Язык: /language") + "\n\n" + _(MENU_TEXT),
                          reply_markup=main_menu())
 
 
 async def cmd_help(message: Message) -> None:
-    await message.answer(HELP_TEXT, reply_markup=main_menu())
+    await message.answer(_(HELP_TEXT), reply_markup=main_menu())
 
 
 async def cmd_rates(message: Message, provider: DataProvider, session: AsyncSession) -> None:
@@ -89,7 +91,7 @@ async def cb_crypto(call: CallbackQuery, provider: DataProvider) -> None:
 
 
 async def cb_menu(call: CallbackQuery) -> None:
-    await edit(call, MENU_TEXT, main_menu())
+    await edit(call, _(MENU_TEXT), main_menu())
 
 
 async def cb_rates(call: CallbackQuery, callback_data: Nav, provider: DataProvider, session: AsyncSession) -> None:
@@ -113,7 +115,7 @@ async def edit(call: CallbackQuery, text: str, kb: InlineKeyboardMarkup) -> None
         # «message is not modified» при нажатии «Обновить» без изменений
         if "not modified" not in str(e):
             raise
-        await call.answer("Данные не изменились")
+        await call.answer(_("Данные не изменились"))
         return
     await call.answer()
 

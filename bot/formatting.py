@@ -2,34 +2,36 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
+from .i18n import N_, _
 from .services import sites
 from .services.crypto import MIN_TTL as CRYPTO_TTL
 from .services.crypto import CryptoPrice
 from .services.models import CurrencyRate, MetalPrice
-from .services.sources import BANK_TITLES, Source
+from .services.sources import Source, bank_title
 
 FLAGS = {
     "USD": "🇺🇸", "EUR": "🇪🇺", "PLN": "🇵🇱", "GBP": "🇬🇧", "CHF": "🇨🇭", "CZK": "🇨🇿",
     "CAD": "🇨🇦", "JPY": "🇯🇵", "CNY": "🇨🇳", "TRY": "🇹🇷", "BTC": "₿",
 }
 
-# Названия валют: показываем в скобках после кода
+# Названия валют: показываем в скобках после кода (переводятся через _ в ccy_name и _name)
 CURRENCY_NAMES = {
-    "USD": "доллар США", "EUR": "евро", "PLN": "польский злотый", "GBP": "британский фунт",
-    "CHF": "швейцарский франк", "CZK": "чешская крона", "CAD": "канадский доллар", "JPY": "японская иена",
-    "CNY": "китайский юань", "TRY": "турецкая лира", "BTC": "биткоин", "UAH": "гривна",
+    "USD": N_("доллар США"), "EUR": N_("евро"), "PLN": N_("польский злотый"), "GBP": N_("британский фунт"),
+    "CHF": N_("швейцарский франк"), "CZK": N_("чешская крона"), "CAD": N_("канадский доллар"),
+    "JPY": N_("японская иена"), "CNY": N_("китайский юань"), "TRY": N_("турецкая лира"), "BTC": N_("биткоин"),
+    "UAH": N_("гривна"),
 }
 
 
 def ccy_name(ccy: str) -> str:
     """«USD» -> «USD (доллар США)»; неизвестный код остаётся как есть."""
     name = CURRENCY_NAMES.get(ccy)
-    return f"{ccy} ({name})" if name else ccy
+    return f"{ccy} ({_(name)})" if name else ccy
 
 
 def money(value: Decimal, places: str = "0.01") -> str:
     q = value.quantize(Decimal(places), rounding=ROUND_HALF_UP)
-    whole, _, frac = f"{q:f}".partition(".")
+    whole, _dot, frac = f"{q:f}".partition(".")
     sign = "-" if whole.startswith("-") else ""
     whole = f"{abs(int(whole)):,}".replace(",", " ")
     return f"{sign}{whole}.{frac}" if frac else sign + whole
@@ -53,11 +55,13 @@ def rate_line(r: CurrencyRate, change: Decimal | None = None) -> str:
     head = f"{flag} <b>{escape(r.ccy)}</b> ({_name(r.ccy)})"
     if r.buy == r.sale:
         return f"{head}: {rate_str(r.sale)} {escape(r.base_ccy)}{change_str(change)}"
-    return f"{head}: покупка {rate_str(r.buy)} / продажа {rate_str(r.sale)} {escape(r.base_ccy)}{change_str(change)}"
+    return _("{head}: покупка {buy} / продажа {sale} {base}{change}").format(
+        head=head, buy=rate_str(r.buy), sale=rate_str(r.sale), base=escape(r.base_ccy), change=change_str(change)
+    )
 
 
 def _name(ccy: str) -> str:
-    return escape(CURRENCY_NAMES.get(ccy, "валюта"))
+    return escape(_(CURRENCY_NAMES.get(ccy, N_("валюта"))))
 
 
 # Данные старше этого считаем устаревшими: обычно кэш обновляется раз в 5 минут
@@ -74,12 +78,12 @@ def stale_after(source: Source) -> timedelta:
 def freshness_line(now: datetime, fetched_at: datetime | None, stale: timedelta = STALE_AFTER) -> str:
     """«Обновлено 14:20» или предупреждение, что банк не отвечает и данные старые."""
     if fetched_at is None:
-        return f"<i>Обновлено {now:%d.%m.%Y %H:%M}</i>"
+        return _("<i>Обновлено {when}</i>").format(when=f"{now:%d.%m.%Y %H:%M}")
     local = fetched_at.astimezone(now.tzinfo)
     if now - fetched_at > stale:
         when = f"{local:%H:%M}" if local.date() == now.date() else f"{local:%d.%m.%Y %H:%M}"
-        return f"⚠️ <i>Источник сейчас не отвечает, показаны данные на {when}</i>"
-    return f"<i>Обновлено {local:%d.%m.%Y %H:%M}</i>"
+        return _("⚠️ <i>Источник сейчас не отвечает, показаны данные на {when}</i>").format(when=when)
+    return _("<i>Обновлено {when}</i>").format(when=f"{local:%d.%m.%Y %H:%M}")
 
 
 def format_rates(
@@ -90,27 +94,27 @@ def format_rates(
     fetched_at: datetime | None = None,
     changes: dict[str, Decimal] | None = None,
 ) -> str:
-    lines = [f"<b>Курсы: {source.title}</b>", ""]
+    lines = [_("<b>Курсы: {title}</b>").format(title=source.title), ""]
     if only is not None:
         rates = [r for r in rates if r.ccy in only]
     if not rates:
-        lines.append("Банк сейчас не вернул курсы.")
+        lines.append(_("Банк сейчас не вернул курсы."))
     changes = changes or {}
     lines += [rate_line(r, changes.get(r.ccy)) for r in rates]
     if any(changes.get(r.ccy) for r in rates):
-        what = "курса" if source is Source.NBU else "курса продажи"
-        lines += ["", f"<i>▲▼ изменение {what} за сутки</i>"]
+        lines += ["", _("<i>▲▼ изменение курса за сутки</i>") if source is Source.NBU
+                  else _("<i>▲▼ изменение курса продажи за сутки</i>")]
     if source is Source.MONO and any(r.buy == r.sale for r in rates):
-        lines += ["", "<i>Где одно число, это кросс-курс Монобанка.</i>"]
+        lines += ["", _("<i>Где одно число, это кросс-курс Монобанка.</i>")]
     lines += ["", freshness_line(now, fetched_at, stale_after(source))]
     return "\n".join(lines)
 
 
-KIND_TITLES = {"cash": "наличные в отделении", "card": "карта / онлайн"}
+KIND_TITLES = {"cash": N_("наличные в отделении"), "card": N_("карта / онлайн")}
 
 
 def _names(sources: list[Source]) -> str:
-    return ", ".join(BANK_TITLES[s.bank] for s in sources)
+    return ", ".join(bank_title(s.bank) for s in sources)
 
 
 Row = tuple[Source, CurrencyRate | None, datetime | None]
@@ -141,12 +145,12 @@ def format_compare(
     rows: (источник, курс или None, когда данные получены). Устаревшие данные помечаем
     звёздочкой и не выбираем «лучшими».
     """
-    lines = [f"<b>📊 {escape(ccy_name(ccy))}: {KIND_TITLES[kind]}</b>", ""]
-    width = max(len(BANK_TITLES[s.bank]) for s, _, _ in rows) if rows else 10
-    table = [f"{'Банк':<{width}} {'Покупка':>8} {'Продажа':>8}"]
+    lines = [f"<b>📊 {escape(ccy_name(ccy))}: {_(KIND_TITLES[kind])}</b>", ""]
+    width = max(len(bank_title(s.bank)) for s, _r, _a in rows) if rows else 10
+    table = [f"{_('Банк'):<{width}} {_('Покупка'):>8} {_('Продажа'):>8}"]
     stale_at: list[datetime] = []
     for source, rate, fetched_at in rows:
-        name = BANK_TITLES[source.bank]
+        name = bank_title(source.bank)
         if rate is None:
             table.append(f"{name:<{width}} {'—':>8} {'—':>8}")
             continue
@@ -160,30 +164,31 @@ def format_compare(
     best = best_of(rows, now)
     if best:
         cheapest, best_sale, dearest, best_buy = best
-        lines.append(f"🛒 Купить {ccy} дешевле всего: <b>{escape(_names(cheapest))}</b>, {rate_str(best_sale)}")
-        lines.append(f"💰 Продать {ccy} дороже всего: <b>{escape(_names(dearest))}</b>, {rate_str(best_buy)}")
+        lines.append(_("🛒 Купить {ccy} дешевле всего: <b>{where}</b>, {rate}").format(
+            ccy=ccy, where=escape(_names(cheapest)), rate=rate_str(best_sale)))
+        lines.append(_("💰 Продать {ccy} дороже всего: <b>{where}</b>, {rate}").format(
+            ccy=ccy, where=escape(_names(dearest)), rate=rate_str(best_buy)))
     else:
-        lines.append("Сейчас ни один банк не вернул свежий курс этой валюты.")
+        lines.append(_("Сейчас ни один банк не вернул свежий курс этой валюты."))
     if nbu is not None:
-        lines.append(f"🏛 НБУ: {rate_str(nbu)}")
-    lines += ["", "<i>Покупка: банк покупает валюту у вас. Продажа: банк продаёт её вам.</i>"]
+        lines.append(_("🏛 НБУ: {rate}").format(rate=rate_str(nbu)))
+    lines += ["", _("<i>Покупка: банк покупает валюту у вас. Продажа: банк продаёт её вам.</i>")]
     if stale_at:
         oldest = min(stale_at).astimezone(now.tzinfo)
-        lines.append(f"<i>* банк сейчас не отвечает, показаны данные на {oldest:%d.%m %H:%M}</i>")
-    lines.append(f"<i>Обновлено {now:%d.%m.%Y %H:%M}</i>")
+        lines.append(_("<i>* банк сейчас не отвечает, показаны данные на {when}</i>").format(when=f"{oldest:%d.%m %H:%M}"))
+    lines.append(_("<i>Обновлено {when}</i>").format(when=f"{now:%d.%m.%Y %H:%M}"))
     return "\n".join(lines)
 
 
 def format_metals(metals: list[MetalPrice], now: datetime | None = None, fetched_at: datetime | None = None) -> str:
-    lines = ["<b>Банковские металлы, курс НБУ</b>", ""]
+    lines = [_("<b>Банковские металлы, курс НБУ</b>"), ""]
     if not metals:
-        lines.append("НБУ сейчас не вернул цены на металлы.")
+        lines.append(_("НБУ сейчас не вернул цены на металлы."))
     for m in metals:
-        lines.append(
-            f"<b>{m.name}</b>: {money(m.uah_per_ounce)} ₴ за унцию ({money(m.uah_per_gram)} ₴ за грамм)"
-        )
+        lines.append(_("<b>{name}</b>: {ounce} ₴ за унцию ({gram} ₴ за грамм)").format(
+            name=_(m.name), ounce=money(m.uah_per_ounce), gram=money(m.uah_per_gram)))
     if metals:
-        lines += ["", f"<i>Курс на {metals[0].date:%d.%m.%Y}</i>"]
+        lines += ["", _("<i>Курс на {date}</i>").format(date=f"{metals[0].date:%d.%m.%Y}")]
         if now and fetched_at and now - fetched_at > STALE_AFTER:
             lines.append(freshness_line(now, fetched_at))
     return "\n".join(lines)
@@ -206,10 +211,10 @@ def _pct(change: Decimal | None) -> str:
 
 
 def format_crypto(prices: list[CryptoPrice], now: datetime, fetched_at: datetime | None = None) -> str:
-    lines = ["<b>Криптовалюты</b>", ""]
+    lines = [_("<b>Криптовалюты</b>"), ""]
     for p in prices:
         uah = f" · {money(p.uah, '1')} ₴" if p.uah is not None else ""
         lines.append(f"<b>{escape(p.code)}</b> ({escape(p.name)}): ${crypto_price(p.usd)}{uah}{_pct(p.change_24h)}")
-    lines += ["", "<i>Изменение за 24 часа, к доллару. Источник: CoinGecko (запасной: Binance)</i>"]
+    lines += ["", _("<i>Изменение за 24 часа, к доллару. Источник: CoinGecko (запасной: Binance)</i>")]
     lines.append(freshness_line(now, fetched_at, timedelta(seconds=CRYPTO_TTL) + STALE_AFTER))
     return "\n".join(lines)

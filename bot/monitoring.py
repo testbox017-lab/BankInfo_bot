@@ -12,6 +12,7 @@ import aiohttp
 from aiogram.types import ErrorEvent
 
 from .constants import ERROR_TEXT, KYIV
+from .i18n import _, detect, use_lang
 from .services.sources import Source
 
 log = logging.getLogger(__name__)
@@ -106,10 +107,14 @@ async def on_error(event: ErrorEvent, notifier: AdminNotifier | None = None) -> 
     log.error("Необработанная ошибка в обновлении %s", event.update.update_id, exc_info=exc)
     update = event.update
     try:
-        if update.callback_query:
-            await update.callback_query.answer(ERROR_TEXT, show_alert=True)
-        elif update.message:
-            await update.message.answer(ERROR_TEXT)
+        # Middleware языка здесь уже отработал: язык берём по настройке Telegram
+        sender = update.callback_query.from_user if update.callback_query else (
+            update.message.from_user if update.message else None)
+        with use_lang(detect(sender.language_code if sender else None)):
+            if update.callback_query:
+                await update.callback_query.answer(_(ERROR_TEXT), show_alert=True)
+            elif update.message:
+                await update.message.answer(_(ERROR_TEXT))
     except Exception:
         log.warning("Не удалось сообщить пользователю об ошибке", exc_info=True)
     if notifier:

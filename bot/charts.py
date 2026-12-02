@@ -17,7 +17,8 @@ TEXT_MUTED = "#666666"
 GRID = "#e6e6e6"
 
 
-def render(data: ChartData, title: str, tz) -> bytes:
+def render(data: ChartData, title: str, tz, footer: str = "UAH, построено {when}") -> bytes:
+    """footer: подпись внизу (переведённая), {when} заменяется временем построения."""
     fig, ax = plt.subplots(figsize=(8, 4.5), dpi=120)
     fig.patch.set_facecolor("white")
     for series, color in zip(data.series, SERIES_COLORS, strict=False):
@@ -49,7 +50,7 @@ def render(data: ChartData, title: str, tz) -> bytes:
     ax.yaxis.get_major_formatter().set_useOffset(False)
     if len(data.series) > 1:
         ax.legend(loc="upper left", frameon=False, fontsize=10, labelcolor=TEXT, ncols=len(data.series))
-    fig.text(0.99, 0.01, f"UAH, построено {datetime.now(tz):%d.%m.%Y %H:%M}", ha="right", fontsize=8, color=TEXT_MUTED)
+    fig.text(0.99, 0.01, footer.format(when=f"{datetime.now(tz):%d.%m.%Y %H:%M}"), ha="right", fontsize=8, color=TEXT_MUTED)
 
     buf = io.BytesIO()
     fig.tight_layout()

@@ -3,7 +3,8 @@ from datetime import datetime, time
 from decimal import Decimal
 
 from aiogram import F, Router
-from aiogram.types import CallbackQuery
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import best_alerts, digest_prefs
@@ -12,6 +13,7 @@ from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
 from ..db.models import Alert
 from ..formatting import ccy_name, rate_str
+from ..i18n import _, get_lang, set_lang
 from ..keyboards import (
     BestAlert,
     Settings,
@@ -24,6 +26,7 @@ from ..keyboards import (
     best_side_menu,
     best_threshold_menu,
     daily_menu,
+    lang_menu,
     parse_spec,
     settings_menu,
 )
@@ -37,12 +40,12 @@ log = logging.getLogger(__name__)
 
 def _alert_label(a: Alert) -> str:
     if best_alerts.is_best(a.kind):
-        what = "купить" if a.side == "sale" else "продать"
+        what = _("купить") if a.side == "sale" else _("продать")
         sign = "≤" if a.side == "sale" else "≥"
         target = rate_str(a.target) if a.target is not None else "?"
         return f"{a.ccy}, ⭐ {best_alerts.title(a.kind)}, {what} {sign} {target}"
     source = Source(a.kind)
-    side = "" if source is Source.NBU else (", покупка" if a.side == "buy" else ", продажа")
+    side = "" if source is Source.NBU else ", " + (_("покупка") if a.side == "buy" else _("продажа"))
     if a.mode == "pct" and a.threshold_pct is not None:
         cond = f"±{a.threshold_pct.normalize():f}%"
     elif a.target is not None:
@@ -55,11 +58,12 @@ def _alert_label(a: Alert) -> str:
 async def _settings_text(session: AsyncSession, user_id: int) -> str:
     user = await repo.get_user(session, user_id)
     alerts = await repo.list_alerts(session, user_id)
-    daily = f"в {user.daily_time:%H:%M}" if user and user.daily_time else "выключена"
+    daily = _("в {time}").format(time=f"{user.daily_time:%H:%M}") if user and user.daily_time else _("выключена")
     return (
-        "<b>Рассылка и уведомления</b>\n\n"
-        f"🕘 Ежедневная сводка: {daily}\n"
-        f"🔔 Уведомлений о курсе: {len(alerts)}"
+        _("<b>Рассылка и уведомления</b>") + "\n\n"
+        + _("🕘 Ежедневная сводка: {daily}").format(daily=daily) + "\n"
+        + _("🔔 Уведомлений о курсе: {count}").format(count=len(alerts)) + "\n"
+        + _("🌐 Язык: Русский")
     )
 
 
@@ -67,13 +71,14 @@ async def _alerts_screen(call: CallbackQuery, session: AsyncSession, prefix: str
     alerts = await repo.list_alerts(session, call.from_user.id)
     if alerts:
         lines = [_alert_label(a) for a in alerts]
-        body = ("«±%»: пришлю сообщение при каждом изменении курса на столько процентов.\n"
-                "«≥» и «≤»: пришлю один раз, когда курс дойдёт до порога.\n"
-                "Нажмите на уведомление, чтобы удалить его.\n\n" + "\n".join(f"• {line}" for line in lines))
+        body = (_("«±%»: пришлю сообщение при каждом изменении курса на столько процентов.\n"
+                  "«≥» и «≤»: пришлю один раз, когда курс дойдёт до порога.\n"
+                  "Нажмите на уведомление, чтобы удалить его.")
+                + "\n\n" + "\n".join(f"• {line}" for line in lines))
     else:
-        body = "Уведомлений пока нет. Добавьте первое: выберите банк, валюту и порог."
+        body = _("Уведомлений пока нет. Добавьте первое: выберите банк, валюту и порог.")
     kb = alerts_menu([(a.id, _alert_label(a)) for a in alerts])
-    await edit(call, prefix + "<b>Уведомления о курсе</b>\n\n" + body, kb)
+    await edit(call, prefix + _("<b>Уведомления о курсе</b>") + "\n\n" + body, kb)
 
 
 async def cb_open(call: CallbackQuery, session: AsyncSession, access: AccessControl) -> None:
@@ -85,13 +90,13 @@ async def _daily_screen(call: CallbackQuery, session: AsyncSession, prefix: str 
     sources = digest_prefs.sources_of(user.digest_sources if user else None)
     ccys = digest_prefs.ccys_of(user.digest_ccys if user else None)
     weekdays = bool(user and user.digest_weekdays)
-    when = f"в {user.daily_time:%H:%M}" if user and user.daily_time else "выключена"
-    days = "по будням" if weekdays else "каждый день"
+    when = _("в {time}").format(time=f"{user.daily_time:%H:%M}") if user and user.daily_time else _("выключена")
+    days = _("по будням") if weekdays else _("каждый день")
     text = (
-        f"{prefix}<b>Ежедневная сводка</b>: {when}, {days}\n"
-        f"В сводке: {', '.join(digest_prefs.SOURCE_TITLES[k] for k in sources)}\n"
-        f"Валюты: {', '.join(ccys)}\n\n"
-        "Время (киевское) выбирается в первых рядах кнопок, ниже можно убрать лишнее из сводки."
+        prefix + _("<b>Ежедневная сводка</b>: {when}, {days}").format(when=when, days=days) + "\n"
+        + _("В сводке: {what}").format(what=", ".join(_(digest_prefs.SOURCE_TITLES[k]) for k in sources)) + "\n"
+        + _("Валюты: {ccys}").format(ccys=", ".join(ccys)) + "\n\n"
+        + _("Время (киевское) выбирается в первых рядах кнопок, ниже можно убрать лишнее из сводки.")
     )
     await edit(call, text, daily_menu(sources, ccys, weekdays))
 
@@ -104,7 +109,7 @@ async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: As
     raw = callback_data.value or "off"  # формат проверен в Settings: "off" или "HHMM"
     value = None if raw == "off" else time(int(raw[:2]), int(raw[2:]))
     await repo.set_daily_time(session, call.from_user.id, value, datetime.now(KYIV))
-    await _daily_screen(call, session, "✅ Сохранено.\n\n")
+    await _daily_screen(call, session, _("✅ Сохранено.") + "\n\n")
 
 
 async def cb_digest_toggle(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
@@ -122,7 +127,7 @@ async def cb_digest_toggle(call: CallbackQuery, callback_data: Settings, session
         current = digest_prefs.sources_of(user.digest_sources) if is_src else digest_prefs.ccys_of(user.digest_ccys)
         new = digest_prefs.toggle(current, item, allowed)
         if new is None:
-            await call.answer("Хотя бы один пункт должен остаться.", show_alert=True)
+            await call.answer(_("Хотя бы один пункт должен остаться."), show_alert=True)
             return
         field = "digest_sources" if is_src else "digest_ccys"
         await repo.update_digest(session, user.id, **{field: digest_prefs.dump(new, default)})
@@ -135,11 +140,11 @@ async def cb_alerts(call: CallbackQuery, session: AsyncSession) -> None:
 
 async def cb_alert_del(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
     await repo.delete_alert(session, call.from_user.id, int(callback_data.value or 0))
-    await _alerts_screen(call, session, "Уведомление удалено.\n\n")
+    await _alerts_screen(call, session, _("Уведомление удалено.") + "\n\n")
 
 
 async def cb_alert_new(call: CallbackQuery) -> None:
-    await edit(call, "Курс какого банка отслеживать?", alert_kind_menu())
+    await edit(call, _("Курс какого банка отслеживать?"), alert_kind_menu())
 
 
 async def cb_alert_kind(call: CallbackQuery, callback_data: Settings, provider: DataProvider) -> None:
@@ -148,9 +153,9 @@ async def cb_alert_kind(call: CallbackQuery, callback_data: Settings, provider: 
         currencies = [r.ccy for r in await provider.rates(kind)]
     except Exception:
         log.exception("Не удалось получить список валют")
-        await call.answer(ERROR_TEXT, show_alert=True)
+        await call.answer(_(ERROR_TEXT), show_alert=True)
         return
-    await edit(call, f"Какую валюту отслеживать ({kind.title})?", alert_ccy_menu(kind, currencies))
+    await edit(call, _("Какую валюту отслеживать ({bank})?").format(bank=kind.title), alert_ccy_menu(kind, currencies))
 
 
 async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings, provider: DataProvider) -> None:
@@ -159,7 +164,8 @@ async def cb_alert_ccy(call: CallbackQuery, callback_data: Settings, provider: D
     if kind is Source.NBU:  # у НБУ один курс, выбирать нечего
         await _threshold_screen(call, provider, kind, ccy, "sale")
         return
-    await edit(call, f"Какой курс {ccy_name(ccy)} ({kind.title}) отслеживать?", alert_side_menu(kind, ccy))
+    await edit(call, _("Какой курс {ccy} ({bank}) отслеживать?").format(ccy=ccy_name(ccy), bank=kind.title),
+               alert_side_menu(kind, ccy))
 
 
 async def cb_alert_side(call: CallbackQuery, callback_data: Settings, provider: DataProvider) -> None:
@@ -172,10 +178,10 @@ async def _current(call: CallbackQuery, provider: DataProvider, kind: Source, cc
         rates = {r.ccy: r for r in await provider.rates(kind)}
     except Exception:
         log.exception("Не удалось получить курс для уведомления")
-        await call.answer(ERROR_TEXT, show_alert=True)
+        await call.answer(_(ERROR_TEXT), show_alert=True)
         return None
     if ccy not in rates:
-        await call.answer("Банк больше не отдаёт курс этой валюты.", show_alert=True)
+        await call.answer(_("Банк больше не отдаёт курс этой валюты."), show_alert=True)
         return None
     return rates[ccy].buy if side == "buy" else rates[ccy].sale
 
@@ -185,9 +191,10 @@ async def _threshold_screen(call: CallbackQuery, provider: DataProvider, kind: S
     if rate is None:
         return
     what = side_word(kind, side)
-    text = (f"{ccy_name(ccy)}, {kind.title}: {what} сейчас <b>{rate_str(rate)}</b> UAH.\n\n"
-            "«±%»: сообщать о каждом изменении на столько процентов.\n"
-            "«≥» / «≤»: сообщить один раз, когда курс дойдёт до порога.")
+    text = (_("{ccy}, {bank}: {what} сейчас <b>{rate}</b> UAH.").format(
+                ccy=ccy_name(ccy), bank=kind.title, what=what, rate=rate_str(rate)) + "\n\n"
+            + _("«±%»: сообщать о каждом изменении на столько процентов.\n"
+                "«≥» / «≤»: сообщить один раз, когда курс дойдёт до порога."))
     await edit(call, text, alert_threshold_menu(kind, ccy, side, rate))
 
 
@@ -206,60 +213,88 @@ async def cb_alert_thr(
     what = side_word(kind, side)
     if mode == "pct":
         await repo.upsert_alert(session, call.from_user.id, kind.value, ccy, value, current, side=side)
-        done = f"сообщу, когда {what} {ccy_name(ccy)} ({kind.title}) отойдёт от {rate_str(current)} на {_n(value)}%."
+        done = _("сообщу, когда {what} {ccy} ({bank}) отойдёт от {rate} на {pct}%.").format(
+            what=what, ccy=ccy_name(ccy), bank=kind.title, rate=rate_str(current), pct=_n(value))
     else:
         if (mode == "above" and current >= value) or (mode == "below" and current <= value):
-            await call.answer(f"Курс уже {'выше' if mode == 'above' else 'ниже'} {rate_str(value)}, выберите другой порог.",
-                              show_alert=True)
+            msg = (_("Курс уже выше {rate}, выберите другой порог.") if mode == "above"
+                   else _("Курс уже ниже {rate}, выберите другой порог."))
+            await call.answer(msg.format(rate=rate_str(value)), show_alert=True)
             return
         await repo.upsert_alert(session, call.from_user.id, kind.value, ccy, None, current,
                                 side=side, mode=mode, target=value)
-        where = "поднимется до" if mode == "above" else "опустится до"
-        done = f"сообщу один раз, когда {what} {ccy_name(ccy)} ({kind.title}) {where} {rate_str(value)}."
-    await _alerts_screen(call, session, f"✅ Готово: {done}\n\n")
+        where = _("поднимется до") if mode == "above" else _("опустится до")
+        done = _("сообщу один раз, когда {what} {ccy} ({bank}) {where} {rate}.").format(
+            what=what, ccy=ccy_name(ccy), bank=kind.title, where=where, rate=rate_str(value))
+    await _alerts_screen(call, session, _("✅ Готово: {done}").format(done=done) + "\n\n")
 
 
 async def cb_best(call: CallbackQuery, callback_data: BestAlert, session: AsyncSession, provider: DataProvider) -> None:
     """Уведомление о лучшем курсе среди всех банков."""
     d = callback_data
-    kind_title = best_alerts.KIND_TITLES[best_alerts.BEST_KINDS[d.kind]]
+    kind_title = best_alerts.kind_title(d.kind)
     if d.step == "ccy":
-        await edit(call, f"⭐ Лучший курс среди всех банков ({kind_title}). Какая валюта?", best_ccy_menu(d.kind))
+        await edit(call, _("⭐ Лучший курс среди всех банков ({kind}). Какая валюта?").format(kind=kind_title),
+                   best_ccy_menu(d.kind))
         return
     assert d.ccy is not None
     if d.step == "side":
-        await edit(call, f"⭐ {ccy_name(d.ccy)}, {kind_title}: о чём сообщить?", best_side_menu(d.kind, d.ccy))
+        await edit(call, _("⭐ {ccy}, {kind}: о чём сообщить?").format(ccy=ccy_name(d.ccy), kind=kind_title),
+                   best_side_menu(d.kind, d.ccy))
         return
     assert d.side is not None
     try:
         rates = await best_alerts.best_rates(provider, d.kind, [d.ccy], datetime.now(KYIV))
     except Exception:
         log.exception("Не удалось получить лучшие курсы")
-        await call.answer(ERROR_TEXT, show_alert=True)
+        await call.answer(_(ERROR_TEXT), show_alert=True)
         return
     best = rates.get((d.ccy, d.side))
     if best is None:
-        await call.answer("Сейчас ни один банк не вернул свежий курс этой валюты, попробуйте позже.", show_alert=True)
+        await call.answer(_("Сейчас ни один банк не вернул свежий курс этой валюты, попробуйте позже."), show_alert=True)
         return
     buying = d.side == "sale"
     if d.step == "thr":
-        what = "купить дешевле всего" if buying else "продать дороже всего"
-        text = (f"⭐ {ccy_name(d.ccy)}, {kind_title}: сейчас {what} можно за <b>{rate_str(best.value)}</b> UAH "
-                f"({best.where}).\n\nВыберите порог: сообщу один раз, когда хоть в одном банке курс станет "
-                f"{'таким или ниже' if buying else 'таким или выше'}.")
+        text = (_("⭐ {ccy}, {kind}: сейчас купить дешевле всего можно за <b>{rate}</b> UAH ({where}).") if buying
+                else _("⭐ {ccy}, {kind}: сейчас продать дороже всего можно за <b>{rate}</b> UAH ({where}).")).format(
+            ccy=ccy_name(d.ccy), kind=kind_title, rate=rate_str(best.value), where=best.where)
+        text += "\n\n" + (
+            _("Выберите порог: сообщу один раз, когда хоть в одном банке курс станет таким или ниже.") if buying
+            else _("Выберите порог: сообщу один раз, когда хоть в одном банке курс станет таким или выше."))
         await edit(call, text, best_threshold_menu(d.kind, d.ccy, d.side, best.value))
         return
     target = Decimal(d.target or "0")
     mode = best_alerts.MODE_FOR_SIDE[d.side]
     if (buying and best.value <= target) or (not buying and best.value >= target):
-        await call.answer(f"Лучший курс уже {rate_str(best.value)}, выберите другой порог.", show_alert=True)
+        await call.answer(_("Лучший курс уже {rate}, выберите другой порог.").format(rate=rate_str(best.value)),
+                          show_alert=True)
         return
     await repo.upsert_alert(session, call.from_user.id, d.kind, d.ccy, None, best.value,
                             side=d.side, mode=mode, target=target)
-    verb = "купить" if buying else "продать"
+    verb = _("купить") if buying else _("продать")
     sign = "≤" if buying else "≥"
-    await _alerts_screen(call, session, f"✅ Готово: сообщу, когда {verb} {d.ccy} ({kind_title}) можно будет "
-                                        f"по курсу {sign} {rate_str(target)} хоть в одном банке.\n\n")
+    done = _("✅ Готово: сообщу, когда {verb} {ccy} ({kind}) можно будет по курсу {sign} {rate} хоть в одном банке.")
+    await _alerts_screen(call, session, done.format(verb=verb, ccy=d.ccy, kind=kind_title, sign=sign,
+                                                    rate=rate_str(target)) + "\n\n")
+
+
+LANG_PROMPT = "🌐 Выберите язык / Оберіть мову:"
+
+
+async def cb_lang(call: CallbackQuery) -> None:
+    await edit(call, LANG_PROMPT, lang_menu(get_lang()))
+
+
+async def cmd_language(message: Message) -> None:
+    await message.answer(LANG_PROMPT, reply_markup=lang_menu(get_lang(), back=False))
+
+
+async def cb_lang_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession, access: AccessControl) -> None:
+    lang = callback_data.value or "ru"  # проверено в Settings: ru или uk
+    await repo.set_user_lang(session, call.from_user.id, lang)
+    set_lang(lang)  # этот ответ уже на новом языке
+    text = _("✅ Язык интерфейса: русский.") + "\n\n" + await _settings_text(session, call.from_user.id)
+    await edit(call, text, settings_menu(access.is_admin(call.from_user.id)))
 
 
 def _n(v: Decimal) -> str:
@@ -280,4 +315,8 @@ def get_router() -> Router:
     router.callback_query.register(cb_alert_side, Settings.filter(F.action == "alert_side"))
     router.callback_query.register(cb_alert_thr, Settings.filter(F.action == "alert_thr"))
     router.callback_query.register(cb_best, BestAlert.filter())
+    router.callback_query.register(cb_lang, Settings.filter(F.action == "lang"))
+    router.callback_query.register(cb_lang_set, Settings.filter(F.action == "lang_set"))
+    router.message.register(cmd_language, Command("language"))
+    router.message.register(cmd_language, Command("lang"))
     return router

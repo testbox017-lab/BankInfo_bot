@@ -15,6 +15,7 @@ from aiogram.types import (
 )
 
 from ..access import AccessControl
+from ..i18n import N_, _
 from ..quick import parse_query
 from ..services.provider import DataProvider
 from .quick import answer_query
@@ -22,7 +23,7 @@ from .quick import answer_query
 log = logging.getLogger(__name__)
 
 CACHE_SECONDS = 60
-EXAMPLE = "Напишите сумму и валюту: 100 usd"
+EXAMPLE = N_("Напишите сумму и валюту: 100 usd")
 
 
 def _description(text: str) -> str:
@@ -39,21 +40,20 @@ def _plain(html: str) -> str:
 
 
 async def inline_query(query: InlineQuery, provider: DataProvider, access: AccessControl) -> None:
-    public = access.open_to_all
     if not access.allowed(query.from_user.id):
         await query.answer([], cache_time=CACHE_SECONDS, is_personal=True,
-                           button=InlineQueryResultsButton(text="🔑 Закрытый бот: запросить доступ", start_parameter="access"))
+                           button=InlineQueryResultsButton(text=_("🔑 Закрытый бот: запросить доступ"), start_parameter="access"))
         return
     q = parse_query(query.query)
     if q is None:
-        await query.answer([], cache_time=CACHE_SECONDS, is_personal=not public,
-                           button=InlineQueryResultsButton(text=EXAMPLE, start_parameter="help"))
+        await query.answer([], cache_time=CACHE_SECONDS, is_personal=True,
+                           button=InlineQueryResultsButton(text=_(EXAMPLE), start_parameter="help"))
         return
     try:
         text = await answer_query(provider, q)
     except Exception:
         log.exception("Inline-пересчёт: %r", query.query)
-        await query.answer([], cache_time=5, is_personal=not public)
+        await query.answer([], cache_time=5, is_personal=True)
         return
     title = _plain(text.splitlines()[0]).strip()
     result = InlineQueryResultArticle(
@@ -62,8 +62,9 @@ async def inline_query(query: InlineQuery, provider: DataProvider, access: Acces
         description=_description(text),
         input_message_content=InputTextMessageContent(message_text=text),
     )
-    # В закрытом режиме ответ личный: иначе Telegram может показать его из кэша чужому человеку
-    await query.answer([result], cache_time=CACHE_SECONDS, is_personal=not public)
+    # Ответ личный: иначе Telegram может показать его из кэша чужому человеку (в закрытом режиме)
+    # или на чужом языке
+    await query.answer([result], cache_time=CACHE_SECONDS, is_personal=True)
 
 
 def get_router() -> Router:

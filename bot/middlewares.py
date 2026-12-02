@@ -6,10 +6,11 @@ from aiogram.types import CallbackQuery, Chat, Message, TelegramObject, User
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .db import repo
+from .i18n import detect, set_lang
 
 
 class DbMiddleware(BaseMiddleware):
-    """Открывает сессию БД на каждое обновление и регистрирует пользователя."""
+    """Открывает сессию БД на каждое обновление, регистрирует пользователя и ставит его язык."""
 
     def __init__(self, sessionmaker: async_sessionmaker):
         self.sessionmaker = sessionmaker
@@ -24,7 +25,13 @@ class DbMiddleware(BaseMiddleware):
             user: User | None = data.get("event_from_user")
             chat: Chat | None = data.get("event_chat")
             if user and chat:
-                await repo.upsert_user(session, user.id, chat.id, user.username)
+                row = await repo.upsert_user(session, user.id, chat.id, user.username, detect(user.language_code))
+                if row.lang:
+                    set_lang(row.lang)  # язык, выбранный в настройках, важнее языка Telegram
+            elif user:  # inline-запрос: чата нет, язык берём из базы, если пользователь там есть
+                saved = await repo.get_user(session, user.id)
+                if saved and saved.lang:
+                    set_lang(saved.lang)
             data["session"] = session
             return await handler(event, data)
 

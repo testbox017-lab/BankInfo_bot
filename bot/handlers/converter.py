@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from ..constants import ERROR_TEXT
 from ..converter import convert, parse_amount
 from ..formatting import ccy_name, money, rate_str
+from ..i18n import _
 from ..keyboards import Conv, Direction, converter_menu
 from ..services.provider import DataProvider
 from ..services.sources import Source
@@ -33,26 +34,33 @@ async def converter_screen(
         rates = {r.ccy: r for r in await provider.rates(source)}
     except Exception:
         log.exception("Конвертер: не удалось получить курсы %s", src)
-        return ERROR_TEXT, None, ccy
+        return _(ERROR_TEXT), None, ccy
     if not rates:
-        return "Банк сейчас не вернул курсы.", None, ccy
+        return _("Банк сейчас не вернул курсы."), None, ccy
     if ccy not in rates:
         ccy = "USD" if "USD" in rates else next(iter(rates))
     kb = converter_menu(source, ccy, direction, list(rates))
 
-    head = f"<b>💱 Конвертер</b> ({source.title})"
+    head = _("<b>💱 Конвертер</b> ({bank})").format(bank=source.title)
     pair = f"UAH → {ccy_name(ccy)}" if direction == "buy" else f"{ccy_name(ccy)} → UAH"
     if amount_text is None:
-        return f"{head}\n\nНаправление: {pair}\nНажмите сумму на кнопке или напишите её сообщением, например <code>2500</code>.", kb, ccy
+        return (f"{head}\n\n" + _("Направление: {pair}").format(pair=pair) + "\n"
+                + _("Нажмите сумму на кнопке или напишите её сообщением, например <code>2500</code>."), kb, ccy)
 
     amount = parse_amount(amount_text)
     if amount is None:
-        return f"{head}\n\nНе понял сумму. Напишите число, например <code>2500</code> или <code>99,90</code>.", kb, ccy
+        return f"{head}\n\n" + _("Не понял сумму. Напишите число, например <code>2500</code> или <code>99,90</code>."), kb, ccy
     c = convert(rates[ccy], amount, direction)
-    rate_note = f"по курсу {c.rate_kind} {rate_str(c.rate)}" if c.rate_kind else f"по курсу {rate_str(c.rate)}"
+    if c.rate_kind == "sale":
+        rate_note = _("по курсу продажи {rate} UAH за 1 {ccy}")
+    elif c.rate_kind == "buy":
+        rate_note = _("по курсу покупки {rate} UAH за 1 {ccy}")
+    else:
+        rate_note = _("по курсу {rate} UAH за 1 {ccy}")
     return (
         f"{head}\n\n<b>{money(c.amount)} {c.from_ccy} = {money(c.result)} {c.to_ccy}</b>\n"
-        f"<i>{rate_note} UAH за 1 {ccy_name(ccy)}</i>\n\nМожно написать другую сумму сообщением.",
+        f"<i>{rate_note.format(rate=rate_str(c.rate), ccy=ccy_name(ccy))}</i>\n\n"
+        + _("Можно написать другую сумму сообщением."),
         kb,
         ccy,
     )
@@ -82,7 +90,7 @@ async def cmd_converter(message: Message, provider: DataProvider, state: FSMCont
 async def msg_amount(message: Message, provider: DataProvider, state: FSMContext) -> None:
     data = {**DEFAULT, **await state.get_data()}
     direction: Direction = "sell" if data["dir"] == "sell" else "buy"
-    text, kb, _ = await converter_screen(provider, data["src"], data["ccy"], direction, message.text)
+    text, kb, _ccy = await converter_screen(provider, data["src"], data["ccy"], direction, message.text)
     await message.answer(text, reply_markup=kb)
 
 

@@ -1,11 +1,14 @@
 """Что пользователь выбрал для ежедневной сводки. Хранится в users строками через запятую."""
-from .services.sources import Source
+from .i18n import N_
+from .services.sources import INFO, Source
 
 METALS = "metals"
 CRYPTO = "crypto"
 BEST = "best"  # строка «где выгоднее» по всем банкам
 SOURCE_KEYS = [s.value for s in Source] + [BEST, METALS, CRYPTO]
-SOURCE_TITLES = {**{s.value: s.short for s in Source}, BEST: "Где выгоднее", METALS: "Металлы", CRYPTO: "Крипта"}
+# Выводить через _(): SOURCE_TITLES[key] это русский текст-ключ перевода
+SOURCE_TITLES = {**{s.value: INFO[s].short for s in Source}, BEST: N_("Где выгоднее"), METALS: N_("Металлы"),
+                 CRYPTO: N_("Крипта")}
 # По умолчанию полные таблицы основных источников, остальные банки в строке «где выгоднее»
 DEFAULT_SOURCES = [Source.PRIVAT_CASH.value, Source.PRIVAT_CASHLESS.value, Source.MONO.value, Source.NBU.value,
                    BEST, METALS]

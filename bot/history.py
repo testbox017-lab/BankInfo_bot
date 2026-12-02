@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .db import repo
 from .db.models import RateSnapshot
+from .i18n import _
 from .services.provider import DataProvider
 from .services.sources import Source
 
@@ -93,8 +94,8 @@ async def bank_chart_data(s: AsyncSession, source: Source, ccy: str, days: int, 
         xs.append(now)  # тянем последнее значение до текущего момента
         rows = rows + [rows[-1]]
     single = all(r.buy == r.sale for r in rows)
-    sale = Series("Курс" if single else "Продажа", xs, [float(r.sale) for r in rows])
-    series = [sale] if single else [sale, Series("Покупка", xs, [float(r.buy) for r in rows])]
+    sale = Series(_("Курс") if single else _("Продажа"), xs, [float(r.sale) for r in rows])
+    series = [sale] if single else [sale, Series(_("Покупка"), xs, [float(r.buy) for r in rows])]
     return ChartData(series, start, now, _utc(first) if first else None)
 
 
@@ -106,4 +107,4 @@ async def nbu_chart_data(provider: DataProvider, ccy: str, days: int, now: datet
     if xs and xs[-1] < now:  # курс действует до сих пор: тянем ступеньку до текущего момента
         xs.append(now)
         ys.append(ys[-1])
-    return ChartData([Series("Курс НБУ", xs, ys)], now - timedelta(days=days), max([now, *xs]))
+    return ChartData([Series(_("Курс НБУ"), xs, ys)], now - timedelta(days=days), max([now, *xs]))

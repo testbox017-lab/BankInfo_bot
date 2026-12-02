@@ -13,6 +13,7 @@ from ..chart_cache import ChartCache, Entry, chart_key
 from ..charts import has_enough_points, render
 from ..constants import ERROR_TEXT, KYIV
 from ..formatting import ccy_name
+from ..i18n import _, get_lang
 from ..keyboards import PERIOD_TITLES, Chart, chart_menu
 from ..services.provider import DataProvider
 from ..services.sources import Source
@@ -34,18 +35,20 @@ async def build_chart(
     else:
         data = await history.bank_chart_data(session, source, ccy, days, now)
     if not has_enough_points(data):
-        since = f"с {data.since.astimezone(KYIV):%d.%m.%Y %H:%M}" if data.since else "с ближайшей проверки"
-        return None, (
-            f"По {source.title} история курсов копится {since}, пока точек мало. "
+        since = (_("с {when}").format(when=f"{data.since.astimezone(KYIV):%d.%m.%Y %H:%M}") if data.since
+                 else _("с ближайшей проверки"))
+        return None, _(
+            "По {bank} история курсов копится {since}, пока точек мало. "
             "Загляните позже, а за прошлые периоды есть график НБУ."
-        )
-    title = f"{ccy}/UAH · {source.title} · {PERIOD_TITLES[days].lower()}"
-    caption = f"📈 {ccy_name(ccy)} к гривне, {source.title}, {PERIOD_TITLES[days].lower()}"
-    key = chart_key(title, data)
+        ).format(bank=source.title, since=since)
+    period = _(PERIOD_TITLES[days]).lower()
+    title = f"{ccy}/UAH · {source.title} · {period}"
+    caption = _("📈 {ccy} к гривне, {bank}, {period}").format(ccy=ccy_name(ccy), bank=source.title, period=period)
+    key = chart_key(f"{get_lang()}|{title}", data)  # подписи на картинке зависят от языка
     entry = CACHE.get(key)
     if entry is None:
         async with _render_lock:
-            png = await asyncio.to_thread(render, data, title, KYIV)
+            png = await asyncio.to_thread(render, data, title, KYIV, _("UAH, построено {when}"))
         entry = CACHE.put(key, png)
     return entry, caption
 
@@ -77,7 +80,7 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
         entry, caption = await build_chart(provider, session, source, ccy, d.days)
     except Exception:
         log.exception("Ошибка построения графика")
-        await call.answer(ERROR_TEXT, show_alert=True)
+        await call.answer(_(ERROR_TEXT), show_alert=True)
         return
     if entry is None:
         await call.answer(caption, show_alert=True)
@@ -98,7 +101,7 @@ async def cmd_chart(message: Message, provider: DataProvider, session: AsyncSess
         entry, caption = await build_chart(provider, session, source, "USD", days)
     except Exception:
         log.exception("Ошибка построения графика")
-        await message.answer(ERROR_TEXT)
+        await message.answer(_(ERROR_TEXT))
         return
     if entry is None:
         await message.answer(caption)
