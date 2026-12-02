@@ -11,7 +11,7 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from . import digest_prefs
+from . import best_alerts, digest_prefs
 from .changes import day_changes
 from .comparison import collect
 from .constants import KYIV
@@ -55,6 +55,17 @@ def side_word(source: Source, side: str) -> str:
     if source is Source.NBU:
         return "курс"
     return "покупка" if side == "buy" else "продажа"
+
+
+def best_alert_text(alert: Alert, best: best_alerts.Best) -> str:
+    kind = best_alerts.KIND_TITLES[best_alerts.BEST_KINDS[alert.kind]]
+    target = rate_str(alert.target) if alert.target is not None else "?"
+    if alert.side == "sale":
+        what = f"купить <b>{ccy_name(alert.ccy)}</b> ({kind}) можно за {rate_str(best.value)} UAH"
+    else:
+        what = f"продать <b>{ccy_name(alert.ccy)}</b> ({kind}) можно за {rate_str(best.value)} UAH"
+    return (f"⭐ Лучший курс: {what} в {escape(best.where)} (порог {target}).\n"
+            "Это уведомление сработало и удалено.")
 
 
 def alert_text(alert: Alert, current: Decimal) -> str:
@@ -184,23 +195,37 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
     async with sessionmaker() as s:
         alerts = await repo.all_alerts(s)
         current: dict[str, dict[str, CurrencyRate]] = {}
+        best: dict[str, dict[tuple[str, str], best_alerts.Best]] = {}
+        now = datetime.now(KYIV)
         for kind in {a.kind for a in alerts}:
             try:
-                current[kind] = {r.ccy: r for r in await provider.rates(Source(kind))}
+                if best_alerts.is_best(kind):
+                    best[kind] = await best_alerts.best_rates(provider, kind, best_alerts.CCYS, now)
+                else:
+                    current[kind] = {r.ccy: r for r in await provider.rates(Source(kind))}
             except Exception:
                 log.exception("Уведомления: не удалось получить курсы %s", kind)
         for alert in alerts:
-            rate = current.get(alert.kind, {}).get(alert.ccy)
-            if rate is None:
-                continue
-            value = rate.buy if alert.side == "buy" else rate.sale
-            if not alert_triggered(alert, value):
-                continue
-            one_shot = alert.mode != "pct"
-            kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
+            if best_alerts.is_best(alert.kind):
+                found = best.get(alert.kind, {}).get((alert.ccy, alert.side))
+                if found is None or not alert_triggered(alert, found.value):
+                    continue
+                value, text = found.value, best_alert_text(alert, found)
+                kb = alert_message_menu(alert.kind, None, alert.ccy)
+                one_shot = True
+            else:
+                rate = current.get(alert.kind, {}).get(alert.ccy)
+                if rate is None:
+                    continue
+                value = rate.buy if alert.side == "buy" else rate.sale
+                if not alert_triggered(alert, value):
+                    continue
+                one_shot = alert.mode != "pct"
+                text = alert_text(alert, value)
+                kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
             if sent:
                 await asyncio.sleep(SEND_INTERVAL)
-            if not await _safe_send(send, alert.user.chat_id, alert_text(alert, value), kb):
+            if not await _safe_send(send, alert.user.chat_id, text, kb):
                 blocked.append(alert.user.chat_id)
             if one_shot:
                 await s.delete(alert)

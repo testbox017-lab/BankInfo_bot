@@ -6,19 +6,23 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import digest_prefs
+from .. import best_alerts, digest_prefs
 from ..access import AccessControl
 from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
 from ..db.models import Alert
 from ..formatting import ccy_name, rate_str
 from ..keyboards import (
+    BestAlert,
     Settings,
     alert_ccy_menu,
     alert_kind_menu,
     alert_side_menu,
     alert_threshold_menu,
     alerts_menu,
+    best_ccy_menu,
+    best_side_menu,
+    best_threshold_menu,
     daily_menu,
     parse_spec,
     settings_menu,
@@ -32,6 +36,11 @@ log = logging.getLogger(__name__)
 
 
 def _alert_label(a: Alert) -> str:
+    if best_alerts.is_best(a.kind):
+        what = "купить" if a.side == "sale" else "продать"
+        sign = "≤" if a.side == "sale" else "≥"
+        target = rate_str(a.target) if a.target is not None else "?"
+        return f"{a.ccy}, ⭐ {best_alerts.title(a.kind)}, {what} {sign} {target}"
     source = Source(a.kind)
     side = "" if source is Source.NBU else (", покупка" if a.side == "buy" else ", продажа")
     if a.mode == "pct" and a.threshold_pct is not None:
@@ -210,6 +219,49 @@ async def cb_alert_thr(
     await _alerts_screen(call, session, f"✅ Готово: {done}\n\n")
 
 
+async def cb_best(call: CallbackQuery, callback_data: BestAlert, session: AsyncSession, provider: DataProvider) -> None:
+    """Уведомление о лучшем курсе среди всех банков."""
+    d = callback_data
+    kind_title = best_alerts.KIND_TITLES[best_alerts.BEST_KINDS[d.kind]]
+    if d.step == "ccy":
+        await edit(call, f"⭐ Лучший курс среди всех банков ({kind_title}). Какая валюта?", best_ccy_menu(d.kind))
+        return
+    assert d.ccy is not None
+    if d.step == "side":
+        await edit(call, f"⭐ {ccy_name(d.ccy)}, {kind_title}: о чём сообщить?", best_side_menu(d.kind, d.ccy))
+        return
+    assert d.side is not None
+    try:
+        rates = await best_alerts.best_rates(provider, d.kind, [d.ccy], datetime.now(KYIV))
+    except Exception:
+        log.exception("Не удалось получить лучшие курсы")
+        await call.answer(ERROR_TEXT, show_alert=True)
+        return
+    best = rates.get((d.ccy, d.side))
+    if best is None:
+        await call.answer("Сейчас ни один банк не вернул свежий курс этой валюты, попробуйте позже.", show_alert=True)
+        return
+    buying = d.side == "sale"
+    if d.step == "thr":
+        what = "купить дешевле всего" if buying else "продать дороже всего"
+        text = (f"⭐ {ccy_name(d.ccy)}, {kind_title}: сейчас {what} можно за <b>{rate_str(best.value)}</b> UAH "
+                f"({best.where}).\n\nВыберите порог: сообщу один раз, когда хоть в одном банке курс станет "
+                f"{'таким или ниже' if buying else 'таким или выше'}.")
+        await edit(call, text, best_threshold_menu(d.kind, d.ccy, d.side, best.value))
+        return
+    target = Decimal(d.target or "0")
+    mode = best_alerts.MODE_FOR_SIDE[d.side]
+    if (buying and best.value <= target) or (not buying and best.value >= target):
+        await call.answer(f"Лучший курс уже {rate_str(best.value)}, выберите другой порог.", show_alert=True)
+        return
+    await repo.upsert_alert(session, call.from_user.id, d.kind, d.ccy, None, best.value,
+                            side=d.side, mode=mode, target=target)
+    verb = "купить" if buying else "продать"
+    sign = "≤" if buying else "≥"
+    await _alerts_screen(call, session, f"✅ Готово: сообщу, когда {verb} {d.ccy} ({kind_title}) можно будет "
+                                        f"по курсу {sign} {rate_str(target)} хоть в одном банке.\n\n")
+
+
 def _n(v: Decimal) -> str:
     return format(v.normalize(), "f")
 
@@ -227,4 +279,5 @@ def get_router() -> Router:
     router.callback_query.register(cb_alert_ccy, Settings.filter(F.action == "alert_ccy"))
     router.callback_query.register(cb_alert_side, Settings.filter(F.action == "alert_side"))
     router.callback_query.register(cb_alert_thr, Settings.filter(F.action == "alert_thr"))
+    router.callback_query.register(cb_best, BestAlert.filter())
     return router
