@@ -112,7 +112,8 @@ def test_implausible_numbers_are_skipped():
 def test_source_groups():
     assert bank_sources("privat") == [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS]
     assert bank_sources("ukrsib") == [Source.UKRSIB_CASH, Source.UKRSIB_CARD]
-    assert kind_sources("cash") == [Source.PRIVAT_CASH, Source.PUMB_CASH, Source.UKRSIB_CASH, Source.ABANK_CASH]
+    assert kind_sources("cash") == [Source.PRIVAT_CASH, Source.PUMB_CASH, Source.UKRSIB_CASH, Source.ABANK_CASH,
+                                    Source.OSCHAD_CASH]
     assert kind_sources("card") == [Source.PRIVAT_CASHLESS, Source.MONO, Source.PUMB_CARD, Source.UKRSIB_CARD,
                                     Source.ABANK_CARD]
     assert all(len(s.value) <= 16 for s in Source)  # колонка в БД String(16)
@@ -204,3 +205,31 @@ def test_abank_in_menus():
     assert Source.ABANK_CASH in kind_sources("cash") and Source.ABANK_CARD in kind_sources("card")
     texts = [b.text for row in rates_menu(Source.ABANK_CARD).inline_keyboard for b in row]
     assert "✅ А-Банк" in texts
+
+
+# --- Ощадбанк: фрагмент страницы 404, сохранённой с сервера 02.12.2026 -----------------------
+
+OSCHAD_PAGE = (__import__("pathlib").Path(__file__).parent / "fixtures" / "oschad404.html").read_text(encoding="utf-8")
+INCAPSULA = '<html><head><script src="/_Incapsula_Resource?SWJIYLWA=1"></script><body></body></html>'
+
+
+def test_oschad_real_page():
+    got = sites.parse_oschad(OSCHAD_PAGE)
+    assert {r.ccy: (r.buy, r.sale) for r in got[Source.OSCHAD_CASH]} == {
+        "USD": (D("44.95"), D("45.45")), "EUR": (D("48.90"), D("49.70"))}
+
+
+def test_oschad_order_of_sides_does_not_matter():
+    html = 'header:{currency:{USD:{in:{number:"44.1",icon:h},out:{number:"44.6",icon:h}}},logo:E'
+    assert sites.parse_oschad(html)[Source.OSCHAD_CASH] == [CurrencyRate("USD", "UAH", D("44.1"), D("44.6"))]
+
+
+def test_oschad_incapsula_stub():
+    with pytest.raises(sites.ParseError):
+        sites.parse_oschad(INCAPSULA)
+
+
+def test_oschad_in_menus():
+    assert bank_sources("oschad") == [Source.OSCHAD_CASH]
+    texts = [b.text for row in rates_menu(Source.OSCHAD_CASH).inline_keyboard for b in row]
+    assert "✅ Ощадбанк" in texts and "Наличный" not in " ".join(texts)  # один курс, без переключателя
