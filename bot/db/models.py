@@ -37,16 +37,24 @@ class User(Base):
 
 
 class Alert(Base):
-    """Уведомление: сообщить, когда курс продажи сдвинулся на threshold_pct % от baseline."""
+    """Уведомление о курсе.
+
+    mode=pct: сообщить, когда курс сдвинулся на threshold_pct % от baseline (baseline затем сдвигается).
+    mode=above / below: один раз сообщить, когда курс поднимется до target или опустится до него.
+    side: какой курс банка следим, продажи (sale) или покупки (buy); у НБУ один курс, там sale.
+    """
 
     __tablename__ = "alerts"
-    __table_args__ = (UniqueConstraint("user_id", "kind", "ccy"),)
+    __table_args__ = (UniqueConstraint("user_id", "kind", "ccy", "side", "mode", name="uq_alerts_target"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(16))  # значение Source: cash | cashless | mono | nbu
     ccy: Mapped[str] = mapped_column(String(8))
-    threshold_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2))
+    side: Mapped[str] = mapped_column(String(4), default="sale", server_default="sale")
+    mode: Mapped[str] = mapped_column(String(5), default="pct", server_default="pct")
+    threshold_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    target: Mapped[Decimal | None] = mapped_column(Numeric(14, 5))
     baseline: Mapped[Decimal] = mapped_column(Numeric(14, 5))
 
     user: Mapped[User] = relationship(back_populates="alerts")

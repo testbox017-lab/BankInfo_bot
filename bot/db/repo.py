@@ -70,20 +70,25 @@ async def disable_notifications(s: AsyncSession, chat_id: int) -> None:
 
 
 async def list_alerts(s: AsyncSession, user_id: int) -> list[Alert]:
-    res = await s.scalars(select(Alert).where(Alert.user_id == user_id).order_by(Alert.kind, Alert.ccy))
+    res = await s.scalars(select(Alert).where(Alert.user_id == user_id).order_by(Alert.kind, Alert.ccy, Alert.side, Alert.mode, Alert.id)
+    )
     return list(res)
 
 
 async def upsert_alert(
-    s: AsyncSession, user_id: int, kind: str, ccy: str, threshold_pct: Decimal, baseline: Decimal
+    s: AsyncSession, user_id: int, kind: str, ccy: str, threshold_pct: Decimal | None, baseline: Decimal,
+    side: str = "sale", mode: str = "pct", target: Decimal | None = None,
 ) -> Alert:
+    """Одно уведомление каждого вида (±%, выше, ниже) на валюту и курс: новое заменяет старое."""
     alert = await s.scalar(
-        select(Alert).where(Alert.user_id == user_id, Alert.kind == kind, Alert.ccy == ccy)
+        select(Alert).where(Alert.user_id == user_id, Alert.kind == kind, Alert.ccy == ccy,
+                            Alert.side == side, Alert.mode == mode)
     )
     if alert is None:
-        alert = Alert(user_id=user_id, kind=kind, ccy=ccy)
+        alert = Alert(user_id=user_id, kind=kind, ccy=ccy, side=side, mode=mode)
         s.add(alert)
     alert.threshold_pct = threshold_pct
+    alert.target = target
     alert.baseline = baseline
     await s.commit()
     return alert

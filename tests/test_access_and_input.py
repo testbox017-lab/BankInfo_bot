@@ -76,7 +76,9 @@ async def test_forged_callback_data_is_rejected_quietly(env):  # noqa: F811
     out = Outbox()
     dp2 = build_dispatcher(FakeProvider(), sm, frozenset({1}), AdminNotifier(frozenset({1}), out))
     for data in [
-        "set:alert_thr:cash|USD|99999",        # порог, которого нет на кнопках
+        "set:alert_thr:cash|USD|sale|p99999",  # порог, которого нет на кнопках
+        "set:alert_thr:cash|USD|sale|a-1",     # отрицательный порог
+        "set:alert_thr:cash|USD|both|a42",     # неизвестный курс
         "set:daily_set:2599",                  # время 25:99
         "cv:evil:USD:buy:",                    # неизвестный источник
         "ch:nbu:USD:3:edit",                   # неизвестный период
