@@ -61,12 +61,24 @@ def test_pumb_cash_and_commercial():
     assert [(r.ccy, r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [("USD", D("45.20"), D("45.70"))]
 
 
-def test_pumb_data_attributes_do_not_override_commercial_table():
-    # на живом сайте в data-comcurrency-* лежит наличный курс по всем валютам
-    attrs = "".join(f'<div data-comcurrency-{c}Buy="{b}" data-comcurrency-{c}Sell="{s}"></div>'
-                    for c, b, s in (("USD", "45.10", "45.70"), ("EUR", "49.30", "50.00")))
-    got = sites.parse_pumb(PUMB_HTML + attrs)
-    assert [(r.ccy, r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [("USD", D("45.20"), D("45.70"))]
+# Разметка коммерческого курса с живой страницы ПУМБ (02.12.2026)
+PUMB_LIVE_COMMERCIAL = """
+<a href="#single-page-rate-2" class="single-page-rate_head-link j-exchange-rate-link">
+    Комерційний курс</a>
+<div class="exchange-rate j-exchange-rate-body" id="single-page-rate-2"><table><tr>
+    <td>USD</td>
+    <td data-comcurrency-USDBuy>45.10</td>
+    <td data-comcurrency-USDSell>45.60</td></tr></table>
+<script>if($(`[data-comcurrency-${rate}`)) { $(`[data-comcurrency-${rate}`).text(currencyCommercial[rate]) }</script>
+</div>
+"""
+
+
+def test_pumb_commercial_from_live_markup():
+    cash_table = PUMB_HTML.split('<div id="single-page-rate-2">')[0]
+    got = sites.parse_pumb(cash_table + cash_table + PUMB_LIVE_COMMERCIAL)
+    assert [(r.ccy, r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [("USD", D("45.10"), D("45.60"))]
+    assert len(got[Source.PUMB_CASH]) == 4
 
 
 def test_pumb_duplicated_cash_table_is_not_commercial():
