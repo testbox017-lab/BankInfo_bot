@@ -273,6 +273,11 @@ async def ban_user(s: AsyncSession, user_id: int) -> AccessRequest:
     return req
 
 
+async def user_chats(s: AsyncSession) -> list[tuple[int, int]]:
+    """(user_id, chat_id) всех пользователей: для объявления всем."""
+    return [(u, c) for u, c in await s.execute(select(User.id, User.chat_id))]
+
+
 async def new_users_since(s: AsyncSession, since: datetime) -> int:
     return await s.scalar(select(func.count()).select_from(User).where(User.created_at >= since)) or 0
 
