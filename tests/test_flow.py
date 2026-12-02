@@ -177,9 +177,9 @@ async def test_converter_buttons_and_typed_amount(env):
     # у НБУ один курс; валюта, которой нет у источника, заменяется на USD
     await dp.feed_update(bot, cb(Conv(src="nbu", ccy="EUR", dir="buy", amount="417").pack()))
     assert "417.00 UAH = 10.00 USD" in session.calls[-2].text and "по курсу 41.70" in session.calls[-2].text
-    # команды в режиме конвертера по-прежнему работают
+    # команды в режиме конвертера по-прежнему работают; /rates открывает последний выбранный банк (НБУ)
     await dp.feed_update(bot, msg("/rates"))
-    assert "ПриватБанк" in session.calls[-1].text
+    assert "Курсы: НБУ" in session.calls[-1].text
 
 
 async def test_chart_nbu_sends_photo_and_bank_explains_missing_history(env):

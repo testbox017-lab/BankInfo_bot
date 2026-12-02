@@ -44,6 +44,14 @@ async def set_user_lang(s: AsyncSession, user_id: int, lang: str) -> None:
         await s.commit()
 
 
+async def set_fav_source(s: AsyncSession, user_id: int, source: str) -> None:
+    """Запоминает последний открытый банк; пишет в базу, только если он поменялся."""
+    user = await s.get(User, user_id)
+    if user and user.fav_source != source:
+        user.fav_source = source
+        await s.commit()
+
+
 async def set_daily_time(s: AsyncSession, user_id: int, value: time | None, now: datetime) -> None:
     """now: текущее время по Киеву. Если выбранное время сегодня уже прошло, первая сводка придёт завтра."""
     user = await s.get(User, user_id)

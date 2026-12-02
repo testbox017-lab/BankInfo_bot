@@ -5,15 +5,16 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..constants import ERROR_TEXT
 from ..converter import convert, parse_amount
 from ..formatting import ccy_name, money, rate_str
 from ..i18n import _
-from ..keyboards import Conv, Direction, converter_menu
+from ..keyboards import FAV, Conv, Direction, converter_menu
 from ..services.provider import DataProvider
 from ..services.sources import Source
-from .common import edit
+from .common import edit, favourite, remember_favourite
 
 log = logging.getLogger(__name__)
 
@@ -71,19 +72,27 @@ async def _remember(state: FSMContext, src: str, ccy: str, direction: Direction)
     await state.set_data({"src": src, "ccy": ccy, "dir": direction})
 
 
-async def cb_converter(call: CallbackQuery, callback_data: Conv, provider: DataProvider, state: FSMContext) -> None:
+async def cb_converter(call: CallbackQuery, callback_data: Conv, provider: DataProvider, state: FSMContext,
+                       session: AsyncSession | None = None) -> None:
     d = callback_data
-    text, kb, ccy = await converter_screen(provider, d.src, d.ccy, d.dir, d.amount)
-    await _remember(state, d.src, ccy, d.dir)
+    if d.src == FAV:
+        src = (await favourite(session, call.from_user.id)).value
+    else:
+        src = d.src
+        await remember_favourite(session, call.from_user.id, Source(src))
+    text, kb, ccy = await converter_screen(provider, src, d.ccy, d.dir, d.amount)
+    await _remember(state, src, ccy, d.dir)
     if kb is None:
         await call.answer(text, show_alert=True)
         return
     await edit(call, text, kb)
 
 
-async def cmd_converter(message: Message, provider: DataProvider, state: FSMContext) -> None:
-    text, kb, ccy = await converter_screen(provider, DEFAULT["src"], DEFAULT["ccy"], "buy", None)
-    await _remember(state, DEFAULT["src"], ccy, "buy")
+async def cmd_converter(message: Message, provider: DataProvider, state: FSMContext,
+                        session: AsyncSession | None = None) -> None:
+    src = (await favourite(session, message.from_user.id)).value
+    text, kb, ccy = await converter_screen(provider, src, DEFAULT["ccy"], "buy", None)
+    await _remember(state, src, ccy, "buy")
     await message.answer(text, reply_markup=kb)
 
 

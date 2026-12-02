@@ -44,6 +44,8 @@ class User(Base):
     digest_weekdays: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Язык интерфейса: ru | uk. Ставится по настройке Telegram при первом сообщении, меняется в настройках
     lang: Mapped[str | None] = mapped_column(String(8))
+    # Любимый банк: последний открытый источник курсов (значение Source); None = ПриватБанк, наличный
+    fav_source: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     alerts: Mapped[list["Alert"]] = relationship(back_populates="user", cascade="all, delete-orphan")
