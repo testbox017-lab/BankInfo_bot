@@ -60,34 +60,27 @@ def _rate(ccy: str, buy_raw: str, sale_raw: str) -> CurrencyRate | None:
 # --- ПУМБ ---------------------------------------------------------------------------------
 # На странице две таблицы: «тільки готівковий обмін» (USD, EUR, GBP, PLN) и «Комерційний курс»
 # (только USD, для операций с картой). Строка таблицы в тексте: «USD 45.10 45.70».
-# Коммерческий курс есть ещё и в атрибутах data-comcurrency-USDBuy / data-comcurrency-USDSell.
+# Атрибуты data-comcurrency-* на странице не используем: на живом сайте в них лежит
+# наличный курс по всем валютам, а не коммерческий.
 
 PUMB_ROW = re.compile(r"\b(USD|EUR|GBP|PLN|CHF)\s+" + NUM + r"\s+" + NUM + r"\b")
-PUMB_ATTR = re.compile(r'data-comcurrency-([A-Z]{3})(Buy|Sell)\s*=\s*["\']?' + NUM, re.I)
 
 
 def parse_pumb(html: str) -> dict[Source, list[CurrencyRate]]:
     text = html_to_text(html)
     cash: dict[str, CurrencyRate] = {}
-    later: dict[str, CurrencyRate] = {}  # повторная строка той же валюты: это таблица коммерческого курса
+    # Повторная строка той же валюты с другими числами: это таблица коммерческого курса.
+    # Точный повтор наличной строки пропускаем: сайт может выводить таблицу дважды (мобильная версия).
+    later: dict[str, CurrencyRate] = {}
     for m in PUMB_ROW.finditer(text):
         r = _rate(*m.groups())
         if r is None:
             continue
         if r.ccy not in cash:
             cash[r.ccy] = r
-        elif r.ccy not in later:
+        elif r.ccy not in later and r != cash[r.ccy]:
             later[r.ccy] = r
-
-    attrs: dict[str, dict[str, str]] = {}
-    for ccy, side, value in PUMB_ATTR.findall(html):
-        attrs.setdefault(ccy.upper(), {})[side.lower()] = value
-    card: dict[str, CurrencyRate] = {}
-    for ccy, sides in attrs.items():
-        if "buy" in sides and "sell" in sides and (r := _rate(ccy, sides["buy"], sides["sell"])):
-            card[ccy] = r
-    if not card:
-        card = later
+    card = later
 
     if not cash and not card:
         raise ParseError("ПУМБ: на странице не найдено курсов")

@@ -61,10 +61,19 @@ def test_pumb_cash_and_commercial():
     assert [(r.ccy, r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [("USD", D("45.20"), D("45.70"))]
 
 
-def test_pumb_commercial_from_data_attributes():
-    html = PUMB_HTML + '<div data-comcurrency-USDBuy="45.25" data-comcurrency-USDSell="45.65"></div>'
-    got = sites.parse_pumb(html)
-    assert [(r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [(D("45.25"), D("45.65"))]
+def test_pumb_data_attributes_do_not_override_commercial_table():
+    # на живом сайте в data-comcurrency-* лежит наличный курс по всем валютам
+    attrs = "".join(f'<div data-comcurrency-{c}Buy="{b}" data-comcurrency-{c}Sell="{s}"></div>'
+                    for c, b, s in (("USD", "45.10", "45.70"), ("EUR", "49.30", "50.00")))
+    got = sites.parse_pumb(PUMB_HTML + attrs)
+    assert [(r.ccy, r.buy, r.sale) for r in got[Source.PUMB_CARD]] == [("USD", D("45.20"), D("45.70"))]
+
+
+def test_pumb_duplicated_cash_table_is_not_commercial():
+    cash_table = PUMB_HTML.split('<div id="single-page-rate-2">')[0]
+    got = sites.parse_pumb(cash_table + cash_table + PUMB_HTML)  # таблица выведена ещё раз
+    assert [(r.ccy, r.buy) for r in got[Source.PUMB_CARD]] == [("USD", D("45.20"))]
+    assert sites.parse_pumb(cash_table + cash_table)[Source.PUMB_CARD] == []
 
 
 @pytest.mark.parametrize("html", [UKRSIB_LABELLED, UKRSIB_TABLE])
