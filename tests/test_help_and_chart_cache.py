@@ -63,3 +63,18 @@ async def test_chart_rendered_once_then_sent_by_file_id(env, monkeypatch):  # no
     second = session.calls[-1]
     assert isinstance(second, SendPhoto) and second.photo == "FID"
     assert len(renders) == 1
+
+
+def test_chart_key_ignores_seconds_of_now_point():
+    from datetime import datetime, timezone
+
+    from bot.chart_cache import chart_key
+    from bot.history import ChartData, Series
+
+    def data(now):
+        xs = [datetime(2026, 12, 1, tzinfo=timezone.utc), now]
+        return ChartData([Series("Курс", xs, [41.0, 41.0])], xs[0], now)
+
+    a = chart_key("t", data(datetime(2026, 12, 2, 8, 8, 59, tzinfo=timezone.utc)))
+    b = chart_key("t", data(datetime(2026, 12, 2, 8, 9, 1, tzinfo=timezone.utc)))
+    assert a == b

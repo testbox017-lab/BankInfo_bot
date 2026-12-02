@@ -18,13 +18,15 @@ class Entry:
 
 
 def chart_key(title: str, data: ChartData) -> str:
-    """Один ключ для одинаковых точек; конец оси округляем до часа, чтобы кэш жил, пока данные те же."""
+    """Один ключ для одинаковых точек; время округляем до часа, чтобы кэш жил, пока данные те же."""
     h = hashlib.sha256(title.encode())
     h.update(f"{data.start:%Y%m%d%H}|{data.end:%Y%m%d%H}".encode())
     for s in data.series:
         h.update(s.label.encode())
         for x, y in zip(s.xs, s.ys, strict=True):
-            h.update(f"{x.timestamp():.0f}:{y!r};".encode())
+            # Время точек тоже до часа: последняя точка графика это «сейчас», и с точностью
+            # до секунды ключ менялся бы при каждом запросе, кэш бы не срабатывал
+            h.update(f"{x:%Y%m%d%H}:{y!r};".encode())
     return h.hexdigest()
 
 
