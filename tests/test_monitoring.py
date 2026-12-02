@@ -254,3 +254,20 @@ def test_is_transient_follows_cause():
     except RuntimeError as wrapped:
         assert is_transient(wrapped)
     assert not is_transient(ValueError("bug"))
+
+
+async def test_late_answer_to_button_is_not_an_error(sm):  # noqa: F811
+    from aiogram.exceptions import TelegramBadRequest
+
+    out = Outbox()
+    notifier = AdminNotifier(frozenset({1}), out)
+    dp = build_dispatcher(FakeProvider(), sm, frozenset({1}), notifier)
+
+    async def slow(call):
+        raise TelegramBadRequest(None, "Bad Request: query is too old and response timeout expired or query ID is invalid")
+
+    dp.callback_query.register(slow)
+    session = RecordingSession()
+    await dp.feed_update(Bot("42:TEST", session=session), cb("whatever"))
+    assert out.messages == []  # админа не тревожим
+    assert not any(isinstance(c, AnswerCallbackQuery) for c in session.calls)  # отвечать уже поздно

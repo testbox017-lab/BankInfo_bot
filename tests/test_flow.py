@@ -186,11 +186,13 @@ async def test_chart_nbu_sends_photo_and_bank_explains_missing_history(env):
     from bot.keyboards import Chart
     dp, bot, session, sm = env
     await dp.feed_update(bot, cb(Chart(src="nbu", ccy="USD", days=30, act="new").pack()))
-    photo = session.calls[-2]
+    # картинка рисуется заново: сначала отвечаем на нажатие, чтобы Telegram не ждал, потом шлём фото
+    building, photo = session.calls[-2], session.calls[-1]
+    assert isinstance(building, AnswerCallbackQuery) and "Строю график" in building.text
     assert isinstance(photo, SendPhoto) and photo.photo.data[:4] == b"\x89PNG"
     assert "USD (доллар США) к гривне" in photo.caption and "месяц" in photo.caption
     await dp.feed_update(bot, cb(Chart(src="nbu", ccy="USD", days=7).pack()))
-    assert isinstance(session.calls[-2], EditMessageMedia)
+    assert isinstance(session.calls[-1], EditMessageMedia)
 
     # по Монобанку истории ещё нет
     await dp.feed_update(bot, cb(Chart(src="mono", ccy="USD", days=30, act="new").pack()))
@@ -210,7 +212,7 @@ async def test_chart_nbu_sends_photo_and_bank_explains_missing_history(env):
     p.sale[Source.MONO]["USD"] = Decimal("42.10")
     assert await rec.record(sm, p, t0 + timedelta(days=1)) == 1
     await dp.feed_update(bot, cb(Chart(src="mono", ccy="USD", days=7, act="new").pack()))
-    assert isinstance(session.calls[-2], SendPhoto)
+    assert isinstance(session.calls[-1], SendPhoto)
 
 
 async def test_crypto_command_and_button(env):

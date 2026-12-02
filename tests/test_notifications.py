@@ -151,3 +151,63 @@ async def test_digest_can_include_crypto():
     from bot.constants import KYIV
     text = await notifications.build_digest(FakeProvider(), datetime(2026, 12, 2, 9, 0, tzinfo=KYIV), sources=["crypto"])
     assert "Криптовалюты" in text and "BTC" in text
+
+
+class FlakyOutbox(Outbox):
+    """Первые fail отправок падают с сетевой ошибкой Telegram, дальше доставляются."""
+
+    def __init__(self, fail: int):
+        super().__init__()
+        self.fail = fail
+
+    async def __call__(self, chat_id, text, reply_markup=None):
+        from aiogram.exceptions import TelegramNetworkError
+        if self.fail:
+            self.fail -= 1
+            raise TelegramNetworkError(None, "Request timeout error")
+        await super().__call__(chat_id, text, reply_markup)
+
+
+async def test_one_shot_alert_survives_network_failure(sm):
+    async with sm() as s:
+        await repo.upsert_user(s, 1, 100, "a")
+        await repo.upsert_alert(s, 1, "cash", "USD", None, Decimal("42"), mode="above", target=Decimal("42.5"))
+        await repo.upsert_alert(s, 1, "mono", "USD", Decimal("1"), Decimal("41"))
+    p, out = FakeProvider(), FlakyOutbox(fail=2)
+    p.sale[Source.PRIVAT_CASH]["USD"] = Decimal("42.60")
+    # оба сообщения не дошли: разовое уведомление не удаляется, у «±%» база прежняя
+    assert await notifications.check_alerts(sm, p, out) == 0
+    async with sm() as s:
+        alerts = {a.kind: a for a in await repo.list_alerts(s, 1)}
+        assert set(alerts) == {"cash", "mono"} and alerts["mono"].baseline == Decimal("41")
+    # на следующей проверке связь есть: оба приходят, разовое удаляется
+    assert await notifications.check_alerts(sm, p, out) == 2
+    async with sm() as s:
+        assert [a.kind for a in await repo.list_alerts(s, 1)] == ["mono"]
+
+
+async def test_daily_retried_after_network_failure(sm):
+    async with sm() as s:
+        await repo.upsert_user(s, 1, 100, "a")
+        await repo.set_daily_time(s, 1, time(9, 0), datetime(2026, 12, 1, 8, 0))
+    p, out = FakeProvider(), FlakyOutbox(fail=1)
+    assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 9, 0)) == 0
+    assert out.messages == []
+    assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 9, 1)) == 1
+    assert len(out.messages) == 1
+    assert await notifications.send_daily(sm, p, out, datetime(2026, 12, 1, 9, 2)) == 0  # второй раз не шлём
+
+
+async def test_blocked_user_still_disables_notifications(sm):
+    from aiogram.exceptions import TelegramForbiddenError
+
+    async with sm() as s:
+        await repo.upsert_user(s, 1, 100, "a")
+        await repo.upsert_alert(s, 1, "cash", "USD", Decimal("1"), Decimal("41"))
+
+    async def send(chat_id, text, reply_markup=None):
+        raise TelegramForbiddenError(None, "Forbidden: bot was blocked by the user")
+
+    assert await notifications.check_alerts(sm, FakeProvider(), send) == 1
+    async with sm() as s:
+        assert await repo.list_alerts(s, 1) == []
