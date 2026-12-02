@@ -7,20 +7,26 @@ from sqlalchemy.orm import aliased, selectinload
 
 from .models import AccessRequest, Alert, RateSnapshot, User
 
+# last_seen пишем не чаще раза в час: для статистики активности этого хватает, а базу не дёргаем на каждое нажатие
+SEEN_EVERY = timedelta(hours=1)
+
 
 async def upsert_user(
     s: AsyncSession, user_id: int, chat_id: int, username: str | None, lang: str | None = None,
-    name: str | None = None,
+    name: str | None = None, seen: datetime | None = None,
 ) -> User:
     """lang: язык по настройке Telegram; записывается, только пока пользователь не выбрал свой.
-    name: имя из Telegram; None не затирает сохранённое."""
+    name: имя из Telegram; None не затирает сохранённое. seen: время обращения (UTC без пояса)."""
     name = name[:128] if name else None
     user = await s.get(User, user_id)
+    stale = seen is not None and user is not None and (user.last_seen is None or seen - user.last_seen >= SEEN_EVERY)
     if user is None:
-        user = User(id=user_id, chat_id=chat_id, username=username, lang=lang, name=name)
+        user = User(id=user_id, chat_id=chat_id, username=username, lang=lang, name=name, last_seen=seen)
         s.add(user)
     elif (user.chat_id != chat_id or user.username != username or (user.lang is None and lang is not None)
-          or (name is not None and user.name != name)):
+          or (name is not None and user.name != name) or stale):
+        if stale:
+            user.last_seen = seen
         user.chat_id = chat_id
         user.username = username
         if user.lang is None:
@@ -293,6 +299,23 @@ async def approved_users(s: AsyncSession) -> list[AccessRequest]:
         select(AccessRequest).where(AccessRequest.status == "approved").order_by(AccessRequest.name)
     )
     return list(res)
+
+
+async def active_since(s: AsyncSession, since: datetime) -> int:
+    return await s.scalar(select(func.count()).select_from(User).where(User.last_seen >= since)) or 0
+
+
+async def grouped(s: AsyncSession, column) -> list[tuple[str | None, int]]:
+    """Сколько пользователей с каждым значением столбца (язык, любимый банк), по убыванию."""
+    res = await s.execute(select(column, func.count()).group_by(column).order_by(func.count().desc()))
+    return [(v, n) for v, n in res]
+
+
+async def alert_kinds(s: AsyncSession) -> tuple[int, list[tuple[str, int]]]:
+    """(сколько человек с уведомлениями, [(kind, число уведомлений)])."""
+    people = await s.scalar(select(func.count(func.distinct(Alert.user_id)))) or 0
+    res = await s.execute(select(Alert.kind, func.count()).group_by(Alert.kind))
+    return people, [(k, n) for k, n in res]
 
 
 async def stats(s: AsyncSession) -> dict[str, int]:

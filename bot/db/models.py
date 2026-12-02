@@ -47,6 +47,8 @@ class User(Base):
     # Любимый банк: последний открытый источник курсов (значение Source); None = ПриватБанк, наличный
     fav_source: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Последняя активность (UTC без часового пояса, как created_at); обновляется не чаще раза в час
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime)
 
     alerts: Mapped[list["Alert"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
