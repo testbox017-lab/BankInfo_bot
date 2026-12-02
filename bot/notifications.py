@@ -20,6 +20,7 @@ from .db.models import Alert
 from .formatting import FLAGS, best_of, ccy_name, format_crypto, format_metals, format_rates, money, rate_str
 from .history import HistoryRecorder
 from .keyboards import alert_message_menu
+from .messages import split_message
 from .monitoring import AdminNotifier, Health, check_sources
 from .services.models import CurrencyRate
 from .services.provider import DataProvider
@@ -164,7 +165,8 @@ async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, s
             key = (tuple(digest_prefs.sources_of(user.digest_sources)), tuple(digest_prefs.ccys_of(user.digest_ccys)))
             if key not in texts:
                 texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
-            plan.append((user.chat_id, texts[key]))
+            # Сводка со всеми банками и валютами длиннее лимита Telegram: шлем несколькими сообщениями
+            plan += [(user.chat_id, part) for part in split_message(texts[key])]
     blocked = []
     for i, (chat_id, text) in enumerate(plan):
         if i:

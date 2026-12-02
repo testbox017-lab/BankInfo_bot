@@ -94,7 +94,7 @@ async def test_migrations_build_schema_matching_models(engine):
     await migrate(engine)
     async with engine.connect() as c:
         assert await c.run_sync(_diff) == []
-        assert (await c.execute(text("SELECT version_num FROM alembic_version"))).scalar() == "0004"
+        assert (await c.execute(text("SELECT version_num FROM alembic_version"))).scalar() == "0005"
     await migrate(engine)  # повторный запуск ничего не ломает
 
 
