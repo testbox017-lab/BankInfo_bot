@@ -15,6 +15,7 @@ IMAGE=bankinfo-bot:local
 PREVIOUS=bankinfo-bot:previous
 REGISTRY=ghcr.io/testbox017-lab/bankinfo_bot
 HEALTH_TIMEOUT=240
+PREDEPLOY_DUMP=""
 
 # Всё тело в функциях: bash прочитает скрипт целиком до git pull,
 # который может заменить этот же файл.
@@ -35,6 +36,8 @@ main() {
 }
 
 deploy() {
+  local before
+  before="$(git rev-parse HEAD)"
   echo "==> git pull"
   git pull --ff-only origin main
   local sha
@@ -62,11 +65,20 @@ deploy() {
     fi
   fi
 
+  # Бот применит новые миграции при старте, а откат образа схему назад не вернёт: сначала копия базы
+  if ! git diff --quiet "$before" HEAD -- bot/db/migrations/versions; then
+    predeploy_backup "$before"
+  fi
+
   start
 
   if ! wait_healthy; then
     if docker image inspect "$PREVIOUS" >/dev/null 2>&1; then
       echo "!! Новая версия не поднялась, возвращаю предыдущий образ"
+      if [ -n "$PREDEPLOY_DUMP" ]; then
+        echo "!! Новая версия могла уже поменять схему базы. Если старая версия ругается на базу,"
+        echo "!! верните копию: README, раздел «Миграции базы», файл $PREDEPLOY_DUMP"
+      fi
       docker tag "$PREVIOUS" "$IMAGE"
       start
       wait_healthy || true
@@ -95,6 +107,30 @@ rollback() {
   wait_healthy
   rm -f run/image-sha
   echo "==> Готово. Код в ~/BankInfo_bot остался новым; следующий деплой снова поставит свежую версию."
+}
+
+# Копия базы перед деплоем с новыми миграциями; лежит рядом с ежедневными бэкапами
+predeploy_backup() {
+  local dir file
+  dir="$(grep -E '^BACKUP_DIR=' .env 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d "\r\"'" || true)"
+  dir="${dir:-$HOME/backups/bankinfo}"
+  if [ -z "$(docker compose ps -q db 2>/dev/null)" ]; then
+    echo "==> Новые миграции базы, но база ещё не запущена: копировать нечего"
+    return 0
+  fi
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  file="$dir/bankinfo-$(date +%Y-%m-%d_%H%M)-before-${1:0:7}.dump"
+  echo "==> В этой версии новые миграции базы, сохраняю копию: $file"
+  if docker compose exec -T db pg_dump -U bankinfo -Fc bankinfo > "$file.part"; then
+    mv "$file.part" "$file"
+    chmod 600 "$file"
+    PREDEPLOY_DUMP="$file"
+  else
+    rm -f "$file.part"
+    echo "!! Копию базы сделать не удалось, деплой остановлен (бот работает на прежней версии)"
+    exit 1
+  fi
 }
 
 # Запускает контейнеры из образа bankinfo-bot:local; пересоздаёт бота, если он на другом образе

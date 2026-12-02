@@ -19,6 +19,7 @@ from .db import repo
 from .db.models import Alert
 from .formatting import FLAGS, best_of, ccy_name, format_crypto, format_metals, format_rates, money, rate_str
 from .history import HistoryRecorder
+from .history import prune as prune_history
 from .keyboards import alert_message_menu
 from .messages import split_message
 from .monitoring import AdminNotifier, Health, check_sources
@@ -238,6 +239,10 @@ async def _disable_blocked(sessionmaker: async_sessionmaker, chat_ids: list[int]
     log.info("Выключил сводку и уведомления для заблокировавших бота: %s", sorted(set(chat_ids)))
 
 
+# Раз в сутки, ночью по Киеву: удаляем историю курсов старше года с запасом
+PRUNE_AT = (4, 0)
+
+
 async def tick(
     sessionmaker: async_sessionmaker,
     provider: DataProvider,
@@ -260,6 +265,8 @@ async def tick(
         ]
         if health and notifier:
             steps.append(("источники", lambda: check_sources(provider, health, notifier, utc_now)))
+    if (now.hour, now.minute) == PRUNE_AT:
+        steps.append(("очистка истории", lambda: prune_history(sessionmaker, now.astimezone(timezone.utc))))
     for name, step in steps:
         try:
             await step()
