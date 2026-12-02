@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from pydantic import field_validator, model_validator
 
+from . import digest_prefs
 from .services.sources import BANKS, Source, bank_sources
 
 # Callback-данные приходят от клиента, поэтому проверяем каждое поле: кнопка с неожиданными
@@ -105,7 +106,7 @@ class Chart(CallbackData, prefix="ch"):
 class Settings(CallbackData, prefix="set"):
     action: Literal[
         "open", "daily", "daily_set", "alerts", "alert_del", "alert_new", "alert_kind", "alert_ccy", "alert_side",
-        "alert_thr",
+        "alert_thr", "dg_src", "dg_ccy", "dg_wd",
     ]
     value: str | None = None
 
@@ -114,6 +115,10 @@ class Settings(CallbackData, prefix="set"):
         v, a = self.value, self.action
         if a == "daily_set":
             ok = v == "off" or v in {t.replace(":", "") for t in DAILY_TIMES}
+        elif a == "dg_src":
+            ok = v in digest_prefs.SOURCE_KEYS
+        elif a == "dg_ccy":
+            ok = v in digest_prefs.CCY_OPTIONS
         elif a == "alert_del":
             ok = v is not None and v.isdigit()
         elif a == "alert_kind":
@@ -213,13 +218,28 @@ def settings_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def daily_menu() -> InlineKeyboardMarkup:
+def _rows(n: int, width: int) -> list[int]:
+    return [width] * (n // width) + ([n % width] if n % width else [])
+
+
+def daily_menu(sources: list[str] | None = None, ccys: list[str] | None = None, weekdays: bool = False) -> InlineKeyboardMarkup:
+    """Время сводки, что в неё класть и по каким дням."""
+    sources = digest_prefs.DEFAULT_SOURCES if sources is None else sources
+    ccys = digest_prefs.DEFAULT_CCYS if ccys is None else ccys
     kb = InlineKeyboardBuilder()
     for t in DAILY_TIMES:
         kb.button(text=t, callback_data=Settings(action="daily_set", value=t.replace(":", "")))
     kb.button(text="🚫 Выключить", callback_data=Settings(action="daily_set", value="off"))
+    for key in digest_prefs.SOURCE_KEYS:
+        mark = "✅" if key in sources else "▫️"
+        kb.button(text=f"{mark} {digest_prefs.SOURCE_TITLES[key]}", callback_data=Settings(action="dg_src", value=key))
+    for ccy in digest_prefs.CCY_OPTIONS:
+        mark = "✅" if ccy in ccys else "▫️"
+        kb.button(text=f"{mark} {ccy}", callback_data=Settings(action="dg_ccy", value=ccy))
+    kb.button(text=("✅" if weekdays else "▫️") + " Только по будням", callback_data=Settings(action="dg_wd"))
     kb.button(text="⬅️ Назад", callback_data=Settings(action="open"))
-    kb.adjust(4, 4, 1, 1)
+    n_src, n_ccy = len(digest_prefs.SOURCE_KEYS), len(digest_prefs.CCY_OPTIONS)
+    kb.adjust(4, 4, 1, *_rows(n_src, 3), *_rows(n_ccy, 3), 1, 1)
     return kb.as_markup()
 
 

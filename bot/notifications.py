@@ -11,6 +11,7 @@ from aiogram.exceptions import TelegramForbiddenError
 from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from . import digest_prefs
 from .changes import day_changes
 from .comparison import collect
 from .constants import KYIV
@@ -68,11 +69,9 @@ def alert_text(alert: Alert, current: Decimal) -> str:
     )
 
 
-# В ежедневной сводке только основные валюты, иначе сообщение слишком длинное
-DIGEST_CCYS = ["USD", "EUR", "PLN", "GBP"]
-# Полные списки только по основным источникам; остальные банки в сводке строкой «где выгоднее»
+DIGEST_CCYS = digest_prefs.DEFAULT_CCYS
+# Блок «где выгоднее» в сводке: по всем банкам, только основные валюты
 BEST_CCYS = ["USD", "EUR"]
-DIGEST_SOURCES = [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS, Source.MONO, Source.NBU]
 
 
 def _fetched_at(provider, source: Source) -> datetime | None:
@@ -101,27 +100,40 @@ def _bank_names(sources: list[Source]) -> str:
     return ", ".join(BANK_TITLES[s.bank] for s in sources)
 
 
-async def build_digest(provider: DataProvider, now: datetime, session: AsyncSession | None = None) -> str:
+async def build_digest(
+    provider: DataProvider,
+    now: datetime,
+    session: AsyncSession | None = None,
+    sources: list[str] | None = None,
+    ccys: list[str] | None = None,
+) -> str:
+    """sources: значения Source, «best» и «metals» (None = по умолчанию); ccys: валюты (None = основные)."""
+    wanted = set(sources or digest_prefs.DEFAULT_SOURCES)
+    only = ccys or DIGEST_CCYS
     parts = []
-    for source in DIGEST_SOURCES:
+    for source in Source:
+        if source.value not in wanted:
+            continue
         try:
             rates = await provider.rates(source)
             changes = await day_changes(provider, session, source, rates, now)
             parts.append(format_rates(
-                rates, source, now, only=DIGEST_CCYS, fetched_at=_fetched_at(provider, source), changes=changes
+                rates, source, now, only=only, fetched_at=_fetched_at(provider, source), changes=changes
             ))
         except Exception:
             log.exception("Дайджест: не удалось получить курсы %s", source.value)
-    try:
-        if best := await best_block(provider, now):
-            parts.append(best)
-    except Exception:
-        log.exception("Дайджест: не удалось сравнить банки")
-    try:
-        metals = await provider.metals()
-        parts.append(format_metals(metals, now, _fetched_at(provider, Source.NBU)))
-    except Exception:
-        log.exception("Дайджест: не удалось получить металлы")
+    if digest_prefs.BEST in wanted:
+        try:
+            if best := await best_block(provider, now):
+                parts.append(best)
+        except Exception:
+            log.exception("Дайджест: не удалось сравнить банки")
+    if digest_prefs.METALS in wanted:
+        try:
+            metals = await provider.metals()
+            parts.append(format_metals(metals, now, _fetched_at(provider, Source.NBU)))
+        except Exception:
+            log.exception("Дайджест: не удалось получить металлы")
     if not parts:
         return "Не удалось получить данные для ежедневной рассылки."
     return "☀️ <b>Ежедневная сводка</b>\n\n" + "\n\n".join(parts)
@@ -135,11 +147,18 @@ async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, s
             return 0
         # Помечаем до отправки: если бот упадёт посреди рассылки, второй раз не пришлём
         await repo.mark_daily_sent(s, [u.id for u in users], now.date())
-        text = await build_digest(provider, now, s)
+        # Одинаковые настройки -> один текст (курсы всё равно из кэша)
+        texts: dict[tuple[tuple[str, ...], tuple[str, ...]], str] = {}
+        plan = []
+        for user in users:
+            key = (tuple(digest_prefs.sources_of(user.digest_sources)), tuple(digest_prefs.ccys_of(user.digest_ccys)))
+            if key not in texts:
+                texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
+            plan.append((user.chat_id, texts[key]))
     blocked = []
-    for user in users:
-        if not await _safe_send(send, user.chat_id, text):
-            blocked.append(user.chat_id)
+    for chat_id, text in plan:
+        if not await _safe_send(send, chat_id, text):
+            blocked.append(chat_id)
     await _disable_blocked(sessionmaker, blocked)
     return len(users)
 

@@ -6,6 +6,7 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import digest_prefs
 from ..access import AccessControl
 from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
@@ -70,15 +71,53 @@ async def cb_open(call: CallbackQuery, session: AsyncSession, access: AccessCont
     await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
 
-async def cb_daily(call: CallbackQuery) -> None:
-    await edit(call, "Во сколько присылать ежедневную сводку (время киевское)?", daily_menu())
+async def _daily_screen(call: CallbackQuery, session: AsyncSession, prefix: str = "") -> None:
+    user = await repo.get_user(session, call.from_user.id)
+    sources = digest_prefs.sources_of(user.digest_sources if user else None)
+    ccys = digest_prefs.ccys_of(user.digest_ccys if user else None)
+    weekdays = bool(user and user.digest_weekdays)
+    when = f"в {user.daily_time:%H:%M}" if user and user.daily_time else "выключена"
+    days = "по будням" if weekdays else "каждый день"
+    text = (
+        f"{prefix}<b>Ежедневная сводка</b>: {when}, {days}\n"
+        f"В сводке: {', '.join(digest_prefs.SOURCE_TITLES[k] for k in sources)}\n"
+        f"Валюты: {', '.join(ccys)}\n\n"
+        "Время (киевское) выбирается в первых рядах кнопок, ниже можно убрать лишнее из сводки."
+    )
+    await edit(call, text, daily_menu(sources, ccys, weekdays))
 
 
-async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession, access: AccessControl) -> None:
+async def cb_daily(call: CallbackQuery, session: AsyncSession) -> None:
+    await _daily_screen(call, session)
+
+
+async def cb_daily_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
     raw = callback_data.value or "off"  # формат проверен в Settings: "off" или "HHMM"
     value = None if raw == "off" else time(int(raw[:2]), int(raw[2:]))
     await repo.set_daily_time(session, call.from_user.id, value, datetime.now(KYIV))
-    await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
+    await _daily_screen(call, session, "✅ Сохранено.\n\n")
+
+
+async def cb_digest_toggle(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
+    user = await repo.get_user(session, call.from_user.id)
+    if user is None:
+        await call.answer()
+        return
+    item = callback_data.value or ""
+    if callback_data.action == "dg_wd":
+        await repo.update_digest(session, user.id, digest_weekdays=not user.digest_weekdays)
+    else:
+        is_src = callback_data.action == "dg_src"
+        allowed = digest_prefs.SOURCE_KEYS if is_src else digest_prefs.CCY_OPTIONS
+        default = digest_prefs.DEFAULT_SOURCES if is_src else digest_prefs.DEFAULT_CCYS
+        current = digest_prefs.sources_of(user.digest_sources) if is_src else digest_prefs.ccys_of(user.digest_ccys)
+        new = digest_prefs.toggle(current, item, allowed)
+        if new is None:
+            await call.answer("Хотя бы один пункт должен остаться.", show_alert=True)
+            return
+        field = "digest_sources" if is_src else "digest_ccys"
+        await repo.update_digest(session, user.id, **{field: digest_prefs.dump(new, default)})
+    await _daily_screen(call, session)
 
 
 async def cb_alerts(call: CallbackQuery, session: AsyncSession) -> None:
@@ -180,6 +219,7 @@ def get_router() -> Router:
     router.callback_query.register(cb_open, Settings.filter(F.action == "open"))
     router.callback_query.register(cb_daily, Settings.filter(F.action == "daily"))
     router.callback_query.register(cb_daily_set, Settings.filter(F.action == "daily_set"))
+    router.callback_query.register(cb_digest_toggle, Settings.filter(F.action.in_({"dg_src", "dg_ccy", "dg_wd"})))
     router.callback_query.register(cb_alerts, Settings.filter(F.action == "alerts"))
     router.callback_query.register(cb_alert_del, Settings.filter(F.action == "alert_del"))
     router.callback_query.register(cb_alert_new, Settings.filter(F.action == "alert_new"))

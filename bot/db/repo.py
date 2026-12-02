@@ -51,7 +51,14 @@ async def users_due_daily(s: AsyncSession, now: datetime) -> list[User]:
             or_(User.last_daily_sent.is_(None), User.last_daily_sent < today),
         )
     )
-    return list(res)
+    weekend = now.weekday() >= 5
+    return [u for u in res if not (weekend and u.digest_weekdays)]
+
+
+async def update_digest(s: AsyncSession, user_id: int, **values) -> None:
+    """Настройки сводки: digest_sources, digest_ccys, digest_weekdays."""
+    await s.execute(update(User).where(User.id == user_id).values(**values))
+    await s.commit()
 
 
 async def mark_daily_sent(s: AsyncSession, user_ids: list[int], day: date) -> None:

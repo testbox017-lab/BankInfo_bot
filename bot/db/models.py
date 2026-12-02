@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     Time,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -31,6 +33,12 @@ class User(Base):
     daily_time: Mapped[time | None] = mapped_column(Time)
     # Дата (по Киеву) последней отправленной сводки: по ней досылаем пропущенную после перезапуска
     last_daily_sent: Mapped[date | None] = mapped_column(Date)
+    # Что класть в сводку: значения Source и «metals» через запятую; None = всё
+    digest_sources: Mapped[str | None] = mapped_column(String(64))
+    # Валюты сводки через запятую; None = DIGEST_CCYS по умолчанию
+    digest_ccys: Mapped[str | None] = mapped_column(String(64))
+    # Слать только по будням
+    digest_weekdays: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     alerts: Mapped[list["Alert"]] = relationship(back_populates="user", cascade="all, delete-orphan")
