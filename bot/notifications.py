@@ -7,7 +7,7 @@ from decimal import Decimal
 from html import escape
 from typing import Protocol
 
-from aiogram.exceptions import TelegramForbiddenError
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -26,6 +26,10 @@ from .services.provider import DataProvider
 from .services.sources import BANK_TITLES, Source
 
 log = logging.getLogger(__name__)
+
+# Пауза между сообщениями рассылки: Telegram разрешает ботам около 30 сообщений в секунду
+SEND_INTERVAL = 0.05
+
 
 class Send(Protocol):
     def __call__(self, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> Awaitable[None]: ...
@@ -162,7 +166,9 @@ async def send_daily(sessionmaker: async_sessionmaker, provider: DataProvider, s
                 texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
             plan.append((user.chat_id, texts[key]))
     blocked = []
-    for chat_id, text in plan:
+    for i, (chat_id, text) in enumerate(plan):
+        if i:
+            await asyncio.sleep(SEND_INTERVAL)
         if not await _safe_send(send, chat_id, text):
             blocked.append(chat_id)
     await _disable_blocked(sessionmaker, blocked)
@@ -189,6 +195,8 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
                 continue
             one_shot = alert.mode != "pct"
             kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
+            if sent:
+                await asyncio.sleep(SEND_INTERVAL)
             if not await _safe_send(send, alert.user.chat_id, alert_text(alert, value), kb):
                 blocked.append(alert.user.chat_id)
             if one_shot:
@@ -204,7 +212,13 @@ async def check_alerts(sessionmaker: async_sessionmaker, provider: DataProvider,
 async def _safe_send(send: Send, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
     """False, только если пользователь заблокировал бота; прочие ошибки логируем."""
     try:
-        await send(chat_id, text, reply_markup) if reply_markup else await send(chat_id, text)
+        try:
+            await send(chat_id, text, reply_markup) if reply_markup else await send(chat_id, text)
+        except TelegramRetryAfter as e:
+            # Telegram просит подождать (слишком быстрая рассылка): ждём и пробуем ещё раз
+            log.warning("Telegram просит паузу %s с перед отправкой в чат %s", e.retry_after, chat_id)
+            await asyncio.sleep(min(e.retry_after, 60))
+            await send(chat_id, text, reply_markup) if reply_markup else await send(chat_id, text)
     except TelegramForbiddenError:
         log.info("Чат %s заблокировал бота", chat_id)
         return False

@@ -11,6 +11,7 @@ class Config:
     database_url: str
     alert_check_minutes: int
     public: bool = False
+    rate_limit_per_min: int = 30
 
 
 def load_config() -> Config:
@@ -33,6 +34,7 @@ def load_config() -> Config:
         database_url=os.getenv("DATABASE_URL", "postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo"),
         alert_check_minutes=int(os.getenv("ALERT_CHECK_MINUTES", "10")),
         public=public,
+        rate_limit_per_min=int(os.getenv("RATE_LIMIT_PER_MIN", "30")),
     )
 
 
