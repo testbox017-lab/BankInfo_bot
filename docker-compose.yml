@@ -23,6 +23,9 @@ services:
         max-file: "3"
 
   bot:
+    # Образ собирает GitHub Actions (ghcr.io), deploy.sh тегирует его как bankinfo-bot:local;
+    # без него `docker compose build` соберёт образ на месте
+    image: bankinfo-bot:local
     build: .
     restart: unless-stopped
     env_file: .env
@@ -34,9 +37,9 @@ services:
     # Планировщик раз в минуту обновляет файл пульса; нет обновлений 5 минут = unhealthy
     healthcheck:
       test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/bankinfo-heartbeat') > 300)"]
-      interval: 60s
+      interval: 30s
       timeout: 10s
-      retries: 2
+      retries: 3
       start_period: 120s
     # matplotlib при рисовании графика берёт до ~150 МБ; лимит не даст боту съесть всю память
     mem_limit: 400m
