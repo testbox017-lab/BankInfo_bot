@@ -4,6 +4,7 @@
 текст страницы, и проверяем каждое число на правдоподобие. Если ничего не нашли, бросаем
 ParseError: кэш покажет прошлые данные, а мониторинг через час напишет админу.
 """
+import json
 import logging
 import re
 from decimal import Decimal, InvalidOperation
@@ -140,11 +141,53 @@ def parse_ukrsib(html: str) -> dict[Source, list[CurrencyRate]]:
     return {Source.UKRSIB_CASH: list(cash.values()), Source.UKRSIB_CARD: list(card.values())}
 
 
+# --- А-Банк ------------------------------------------------------------------------------
+# Сайт собран на React, но курсы приходят готовыми в серверной разметке главной страницы:
+# в JSON-объекте "exchangeRates" списки "data" (в отделениях) и "processing" (для карт).
+# Каждая запись это направление обмена: {"rateA": 1, "rateB": 44.9, "ccyA": "USD", "ccyB": "UAH"}
+# значит «банк даёт 44.9 грн за 1 доллар» (покупка), а {"rateA": 45.6, "rateB": 1, "ccyA": "UAH",
+# "ccyB": "USD"} значит «45.6 грн за 1 доллар» (продажа). Пары валюта/валюта (EUR/USD) пропускаем.
+
+ABANK_URL = "https://a-bank.com.ua/"
+ABANK_MARK = '"exchangeRates":'
+
+
+def _abank_list(items: object) -> list[CurrencyRate]:
+    buy: dict[str, str] = {}
+    sale: dict[str, str] = {}
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        a, b = str(item.get("ccyA", "")), str(item.get("ccyB", ""))
+        if b == "UAH" and a != "UAH":
+            buy[a] = str(item.get("rateB"))
+        elif a == "UAH" and b != "UAH":
+            sale[b] = str(item.get("rateA"))
+    return [r for ccy in buy if ccy in sale and (r := _rate(ccy, buy[ccy], sale[ccy]))]
+
+
+def parse_abank(html: str) -> dict[Source, list[CurrencyRate]]:
+    pos = html.find(ABANK_MARK)
+    if pos < 0:
+        raise ParseError("А-Банк: на странице нет блока exchangeRates")
+    try:
+        data, _ = json.JSONDecoder().raw_decode(html, pos + len(ABANK_MARK))
+    except ValueError as e:
+        raise ParseError(f"А-Банк: не разобрать exchangeRates: {e}") from e
+    if not isinstance(data, dict):
+        raise ParseError("А-Банк: exchangeRates не объект")
+    cash, card = _abank_list(data.get("data")), _abank_list(data.get("processing"))
+    if not cash and not card:
+        raise ParseError("А-Банк: на странице не найдено курсов")
+    return {Source.ABANK_CASH: cash, Source.ABANK_CARD: card}
+
+
 # --- общее --------------------------------------------------------------------------------
 
 SITES = {
     "pumb": (PUMB_URL, parse_pumb),
     "ukrsib": (UKRSIB_URL, parse_ukrsib),
+    "abank": (ABANK_URL, parse_abank),
 }
 
 

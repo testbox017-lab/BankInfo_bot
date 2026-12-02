@@ -112,8 +112,9 @@ def test_implausible_numbers_are_skipped():
 def test_source_groups():
     assert bank_sources("privat") == [Source.PRIVAT_CASH, Source.PRIVAT_CASHLESS]
     assert bank_sources("ukrsib") == [Source.UKRSIB_CASH, Source.UKRSIB_CARD]
-    assert kind_sources("cash") == [Source.PRIVAT_CASH, Source.PUMB_CASH, Source.UKRSIB_CASH]
-    assert kind_sources("card") == [Source.PRIVAT_CASHLESS, Source.MONO, Source.PUMB_CARD, Source.UKRSIB_CARD]
+    assert kind_sources("cash") == [Source.PRIVAT_CASH, Source.PUMB_CASH, Source.UKRSIB_CASH, Source.ABANK_CASH]
+    assert kind_sources("card") == [Source.PRIVAT_CASHLESS, Source.MONO, Source.PUMB_CARD, Source.UKRSIB_CARD,
+                                    Source.ABANK_CARD]
     assert all(len(s.value) <= 16 for s in Source)  # колонка в БД String(16)
 
 
@@ -174,3 +175,32 @@ async def test_compare_screen_in_bot(env):  # noqa: F811
     assert "дешевле всего: <b>ПУМБ</b>, 41.50" in text
     await dp.feed_update(bot, cb(Cmp(ccy="USD", kind="card").pack()))
     assert "карта / онлайн" in session.calls[-2].text and "Монобанк" in session.calls[-2].text
+
+
+# --- А-Банк: скрипт с главной страницы, сохранённой с сервера 02.12.2026 -----------------
+
+ABANK_PAGE = (__import__("pathlib").Path(__file__).parent / "fixtures" / "abank.html").read_text(encoding="utf-8")
+
+
+def test_abank_real_page():
+    got = sites.parse_abank(ABANK_PAGE)
+    cash = {r.ccy: (r.buy, r.sale) for r in got[Source.ABANK_CASH]}
+    card = {r.ccy: (r.buy, r.sale) for r in got[Source.ABANK_CARD]}
+    assert cash == {"EUR": (D("49.2"), D("49.9")), "USD": (D("44.9"), D("45.6"))}
+    assert card == {"EUR": (D("49"), D("49.72")), "USD": (D("44.9"), D("45.43"))}  # EUR/USD пропущены
+
+
+def test_abank_broken_page():
+    with pytest.raises(sites.ParseError):
+        sites.parse_abank("<html>Схоже, цієї сторінки немає</html>")
+    with pytest.raises(sites.ParseError):
+        sites.parse_abank('<script>x = {"exchangeRates":{"data":[], "processing": "oops"}}</script>')
+    with pytest.raises(sites.ParseError):
+        sites.parse_abank('<script>x = {"exchangeRates":{"data":[{"rateA": 1, "rateB": </script>')
+
+
+def test_abank_in_menus():
+    assert bank_sources("abank") == [Source.ABANK_CASH, Source.ABANK_CARD]
+    assert Source.ABANK_CASH in kind_sources("cash") and Source.ABANK_CARD in kind_sources("card")
+    texts = [b.text for row in rates_menu(Source.ABANK_CARD).inline_keyboard for b in row]
+    assert "✅ А-Банк" in texts

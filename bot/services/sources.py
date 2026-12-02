@@ -12,6 +12,8 @@ class Source(str, Enum):
     PUMB_CARD = "pumb_card"       # ПУМБ, коммерческий курс для карт (с сайта банка, только USD)
     UKRSIB_CASH = "ukrsib_cash"   # Укрсиббанк, в кассе (с сайта банка)
     UKRSIB_CARD = "ukrsib_card"   # Укрсиббанк, в UKRSIB online (с сайта банка)
+    ABANK_CASH = "abank_cash"     # А-Банк, в отделениях (с сайта банка)
+    ABANK_CARD = "abank_card"     # А-Банк, для карт (с сайта банка)
 
     @property
     def info(self) -> "SourceInfo":
@@ -56,10 +58,13 @@ INFO = {
     Source.PUMB_CARD: SourceInfo("pumb", "card", "ПУМБ, коммерческий (карты)", "ПУМБ карта"),
     Source.UKRSIB_CASH: SourceInfo("ukrsib", "cash", "Укрсиббанк, в кассе", "Укрсиб нал"),
     Source.UKRSIB_CARD: SourceInfo("ukrsib", "card", "Укрсиббанк, онлайн", "Укрсиб онлайн"),
+    Source.ABANK_CASH: SourceInfo("abank", "cash", "А-Банк, в отделениях", "А-Банк нал"),
+    Source.ABANK_CARD: SourceInfo("abank", "card", "А-Банк, для карт", "А-Банк карта"),
 }
 
 # Банки в порядке кнопок: (id, название)
-BANKS = [("privat", "ПриватБанк"), ("mono", "Монобанк"), ("pumb", "ПУМБ"), ("ukrsib", "Укрсиббанк"), ("nbu", "НБУ")]
+BANKS = [("privat", "ПриватБанк"), ("mono", "Монобанк"), ("pumb", "ПУМБ"), ("ukrsib", "Укрсиббанк"), ("abank", "А-Банк"),
+         ("nbu", "НБУ")]
 BANK_TITLES = dict(BANKS)
 
 
