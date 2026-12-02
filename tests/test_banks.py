@@ -115,7 +115,7 @@ def test_source_groups():
     assert kind_sources("cash") == [Source.PRIVAT_CASH, Source.PUMB_CASH, Source.UKRSIB_CASH, Source.ABANK_CASH,
                                     Source.OSCHAD_CASH, Source.EXCHANGE]
     assert kind_sources("card") == [Source.PRIVAT_CASHLESS, Source.MONO, Source.PUMB_CARD, Source.UKRSIB_CARD,
-                                    Source.ABANK_CARD]
+                                    Source.ABANK_CARD, Source.OTP_CARD]
     assert all(len(s.value) <= 16 for s in Source)  # колонка в БД String(16)
 
 
