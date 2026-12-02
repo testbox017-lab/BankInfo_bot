@@ -9,18 +9,24 @@ from .models import AccessRequest, Alert, RateSnapshot, User
 
 
 async def upsert_user(
-    s: AsyncSession, user_id: int, chat_id: int, username: str | None, lang: str | None = None
+    s: AsyncSession, user_id: int, chat_id: int, username: str | None, lang: str | None = None,
+    name: str | None = None,
 ) -> User:
-    """lang: язык по настройке Telegram; записывается, только пока пользователь не выбрал свой."""
+    """lang: язык по настройке Telegram; записывается, только пока пользователь не выбрал свой.
+    name: имя из Telegram; None не затирает сохранённое."""
+    name = name[:128] if name else None
     user = await s.get(User, user_id)
     if user is None:
-        user = User(id=user_id, chat_id=chat_id, username=username, lang=lang)
+        user = User(id=user_id, chat_id=chat_id, username=username, lang=lang, name=name)
         s.add(user)
-    elif user.chat_id != chat_id or user.username != username or (user.lang is None and lang is not None):
+    elif (user.chat_id != chat_id or user.username != username or (user.lang is None and lang is not None)
+          or (name is not None and user.name != name)):
         user.chat_id = chat_id
         user.username = username
         if user.lang is None:
             user.lang = lang
+        if name is not None:
+            user.name = name
     else:
         return user  # ничего не поменялось: не пишем в базу на каждое нажатие кнопки
     await s.commit()
@@ -235,6 +241,12 @@ async def ban_user(s: AsyncSession, user_id: int) -> AccessRequest:
 
 async def new_users_since(s: AsyncSession, since: datetime) -> int:
     return await s.scalar(select(func.count()).select_from(User).where(User.created_at >= since)) or 0
+
+
+async def recent_users(s: AsyncSession, limit: int = 20) -> list[User]:
+    """Последние подключившиеся пользователи, новые сверху."""
+    res = await s.scalars(select(User).order_by(User.created_at.desc(), User.id.desc()).limit(limit))
+    return list(res)
 
 
 async def approved_users(s: AsyncSession) -> list[AccessRequest]:

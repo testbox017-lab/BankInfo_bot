@@ -18,13 +18,14 @@ def build_dispatcher(
     notifier: AdminNotifier | None = None,
     health: Health | None = None,
     rate_limit_per_min: int = 0,
+    notify_new_users: bool = False,
 ) -> Dispatcher:
     if not isinstance(access, AccessControl):
         access = AccessControl(frozenset(access), frozenset())
     dp = Dispatcher(provider=provider, access=access, notifier=notifier, health=health or Health())
     dp.errors.register(on_error)
     gate = AccessMiddleware(access, sessionmaker)
-    db = DbMiddleware(sessionmaker)
+    db = DbMiddleware(sessionmaker, notify_new_users)
     reset = ConverterStateReset()
     # Лимит первым: лишние нажатия отсекаются до запросов в БД. Админов не ограничиваем.
     throttle = Throttle(rate_limit_per_min, exempt=frozenset(access.admins)) if rate_limit_per_min > 0 else None

@@ -83,7 +83,8 @@ async def main() -> None:
 
     notifier = AdminNotifier(access.admins, send)
     health = Health(hc_url=os.getenv("HC_URL", "").strip())
-    dp = build_dispatcher(provider, sessionmaker, access, notifier, health, config.rate_limit_per_min)
+    dp = build_dispatcher(provider, sessionmaker, access, notifier, health, config.rate_limit_per_min,
+                          config.notify_new_users)
 
     await set_commands(bot, access.admins)
 

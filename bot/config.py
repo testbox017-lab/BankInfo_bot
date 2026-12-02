@@ -12,6 +12,7 @@ class Config:
     alert_check_minutes: int
     public: bool = False
     rate_limit_per_min: int = 30
+    notify_new_users: bool = True
 
 
 def load_config() -> Config:
@@ -35,6 +36,7 @@ def load_config() -> Config:
         alert_check_minutes=int(os.getenv("ALERT_CHECK_MINUTES", "10")),
         public=public,
         rate_limit_per_min=int(os.getenv("RATE_LIMIT_PER_MIN", "30")),
+        notify_new_users=os.getenv("NOTIFY_NEW_USERS", "1").strip() != "0",
     )
 
 

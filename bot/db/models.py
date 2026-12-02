@@ -30,6 +30,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # Telegram user id
     chat_id: Mapped[int] = mapped_column(BigInteger)
     username: Mapped[str | None] = mapped_column(String(64))
+    # Имя и фамилия из Telegram (для /users); None у записей, созданных до миграции 0007
+    name: Mapped[str | None] = mapped_column(String(128))
     # Время ежедневной рассылки по Киеву; None = рассылка выключена
     daily_time: Mapped[time | None] = mapped_column(Time)
     # Дата (по Киеву) последней отправленной сводки: по ней досылаем пропущенную после перезапуска
