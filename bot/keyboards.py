@@ -189,7 +189,8 @@ class BestAlert(CallbackData, prefix="bst"):
 
 
 SIDES = ("sale", "buy")
-TARGET_RE = re.compile(r"^\d{1,6}(\.\d{1,5})?$")
+# До 7 цифр целой части: цены металлов в гривнах за унцию и биткоина в долларах шестизначные
+TARGET_RE = re.compile(r"^\d{1,7}(\.\d{1,5})?$")
 
 
 def parse_spec(spec: str) -> tuple[str, Decimal] | None:

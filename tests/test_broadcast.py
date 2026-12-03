@@ -57,3 +57,24 @@ async def test_deliver_counts_blocked_and_failed(env):  # noqa: F811
     assert got == [10, 1]  # получатель и итог админу
     async with sm() as s:
         assert (await repo.get_user(s, 20)).daily_time is None
+
+
+async def test_broadcast_draft_kept_while_previous_running(env):  # noqa: F811
+    import asyncio
+
+    dp, bot, session, _ = env
+    await dp.feed_update(bot, msg("/start"))
+    await dp.feed_update(bot, msg("/broadcast второе"))
+    gate = asyncio.Event()
+    broadcast.DRAFTS.running = asyncio.create_task(gate.wait())
+    try:
+        await dp.feed_update(bot, cb(broadcast.Bcast(action="send").pack()))
+        assert session.calls[-1].show_alert and "ещё рассылается" in session.calls[-1].text
+        assert broadcast.DRAFTS.text.get(1) == "второе"  # черновик не потерялся
+    finally:
+        gate.set()
+        await broadcast.DRAFTS.running
+    session.calls.clear()
+    await dp.feed_update(bot, cb(broadcast.Bcast(action="send").pack()))
+    await broadcast.DRAFTS.running
+    assert any(getattr(c, "text", None) == "второе" for c in session.calls)

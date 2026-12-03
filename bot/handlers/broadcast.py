@@ -79,16 +79,18 @@ async def cb_broadcast(call: CallbackQuery, callback_data: Bcast, bot: Bot, sess
     if not access.is_admin(call.from_user.id):
         await call.answer()
         return
-    text = DRAFTS.text.pop(call.from_user.id, None)
     if callback_data.action == "cancel":
+        DRAFTS.text.pop(call.from_user.id, None)
         await call.message.edit_text("Объявление отменено.")
         await call.answer()
         return
+    if DRAFTS.running and not DRAFTS.running.done():
+        # Черновик не трогаем: нажать «Отправить» можно, когда предыдущее объявление разошлётся
+        await call.answer("Предыдущее объявление ещё рассылается, нажмите позже.", show_alert=True)
+        return
+    text = DRAFTS.text.pop(call.from_user.id, None)
     if text is None:
         await call.answer("Черновик не найден (бот перезапускался?). Отправьте /broadcast заново.", show_alert=True)
-        return
-    if DRAFTS.running and not DRAFTS.running.done():
-        await call.answer("Предыдущее объявление ещё рассылается.", show_alert=True)
         return
     chats = await recipients(session, access)
     await call.message.edit_text(f"📣 Рассылаю объявление: {len(chats)} получателей. Напишу, когда закончу.")

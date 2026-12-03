@@ -57,6 +57,12 @@ def is_stale_query(exc: BaseException) -> bool:
     return isinstance(exc, TelegramBadRequest) and any(m in str(exc).lower() for m in STALE_QUERY)
 
 
+def is_not_modified(exc: BaseException) -> bool:
+    """Экран перерисовали тем же текстом и кнопками (например, нажали номер текущей страницы в /users
+    или два админа одобрили один запрос): Telegram отвечает «message is not modified», это не ошибка."""
+    return isinstance(exc, TelegramBadRequest) and "message is not modified" in str(exc).lower()
+
+
 class NetworkErrors:
     """Считает сетевые сбои в скользящем окне: один-два — норма, много подряд — проблема."""
 
@@ -157,6 +163,14 @@ async def on_error(event: ErrorEvent, notifier: AdminNotifier | None = None) -> 
     if is_stale_query(exc):
         # Ответить на такое нажатие уже нельзя, а админу это не ошибка в коде
         log.info("Опоздал с ответом на нажатие в обновлении %s: %s", event.update.update_id, exc)
+        return True
+    if is_not_modified(exc):
+        log.info("Экран не изменился в обновлении %s", event.update.update_id)
+        if event.update.callback_query:
+            try:
+                await event.update.callback_query.answer()  # убираем «часики» на кнопке
+            except Exception:
+                log.debug("Не удалось ответить на нажатие", exc_info=True)
         return True
     if is_transient(exc):
         log.warning("Сетевой сбой в обновлении %s: %s: %s", event.update.update_id, type(exc).__name__, exc)
