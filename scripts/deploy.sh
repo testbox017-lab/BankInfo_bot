@@ -92,6 +92,8 @@ deploy() {
   echo "==> Удаляю старые образы"
   docker images "$REGISTRY" --format '{{.Repository}}:{{.Tag}}' | grep -v ":$sha\$" | xargs -r docker rmi >/dev/null 2>&1 || true
   docker image prune -f >/dev/null
+  # Сборка на сервере (если образ не скачался) оставляет кэш BuildKit на гигабайты: на диске 19 ГБ это заметно
+  docker builder prune -f >/dev/null 2>&1 || true
   echo "==> Готово"
 }
 
