@@ -271,3 +271,23 @@ async def test_late_answer_to_button_is_not_an_error(sm):  # noqa: F811
     await dp.feed_update(Bot("42:TEST", session=session), cb("whatever"))
     assert out.messages == []  # админа не тревожим
     assert not any(isinstance(c, AnswerCallbackQuery) for c in session.calls)  # отвечать уже поздно
+
+
+async def test_not_modified_screen_is_not_an_error(sm):  # noqa: F811
+    """Нажали номер текущей страницы в /users или два админа одобрили один запрос: экран тот же."""
+    from aiogram.exceptions import TelegramBadRequest
+
+    out = Outbox()
+    notifier = AdminNotifier(frozenset({1}), out)
+    dp = build_dispatcher(FakeProvider(), sm, frozenset({1}), notifier)
+
+    async def same(call):
+        raise TelegramBadRequest(None, "Bad Request: message is not modified: specified new message content and "
+                                       "reply markup are exactly the same as a current content and reply markup")
+
+    dp.callback_query.register(same)
+    session = RecordingSession()
+    await dp.feed_update(Bot("42:TEST", session=session), cb("whatever"))
+    assert out.messages == []  # админа не тревожим
+    (answer,) = [c for c in session.calls if isinstance(c, AnswerCallbackQuery)]
+    assert not answer.show_alert and not answer.text  # без «Что-то пошло не так»

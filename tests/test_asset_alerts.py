@@ -76,3 +76,14 @@ async def test_asset_alerts_fire(sm):  # noqa: F811
     async with sm() as s:
         assert [a.kind for a in await repo.list_alerts(s, 1)] == ["crypto"]
     assert Settings(action="alerts").pack() in buttons
+
+
+def test_asset_menu_with_seven_digit_prices():
+    """Цена за миллион (биткоин в долларах, золото в гривнах при росте) не ломает кнопки порогов."""
+    from decimal import Decimal
+
+    from bot.keyboards import asset_threshold_menu, parse_spec
+
+    kb = asset_threshold_menu("crypto", "BTC", Decimal("999999.9"))
+    assert any("1000000" in b.text for row in kb.inline_keyboard for b in row)
+    assert parse_spec("a1001000") == ("above", Decimal("1001000"))
