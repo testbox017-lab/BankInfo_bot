@@ -4,7 +4,18 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import aiohttp
+
 log = logging.getLogger(__name__)
+
+
+class SourceError(Exception):
+    """Ожидаемый сбой внешнего источника (например, на странице не нашлось курсов): в лог без Traceback."""
+
+
+def _expected(e: BaseException) -> bool:
+    """Обычные сбои чужих сайтов и API: таймаут, обрыв связи, ответ с ошибкой, пустая страница."""
+    return isinstance(e, (aiohttp.ClientError, TimeoutError, SourceError))
 
 
 class TTLCache:
@@ -49,7 +60,11 @@ class TTLCache:
                 self._failed[key] = (self._clock(), e)
                 if hit is None:
                     raise
-                log.warning("Не удалось обновить %s, отдаю прошлое значение", key, exc_info=True)
+                if _expected(e):
+                    # Сбой чужого сайта: одна строка, без Traceback, чтобы монитор логов не шумел
+                    log.warning("Не удалось обновить %s (%s: %s), отдаю прошлое значение", key, type(e).__name__, e)
+                else:
+                    log.warning("Не удалось обновить %s, отдаю прошлое значение", key, exc_info=True)
                 return hit[1]
             self._failed.pop(key, None)
             self._data[key] = (self._clock(), value)
