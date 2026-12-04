@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 
+from .cache import SourceError
 from .models import CurrencyRate
 from .sources import Source
 
@@ -34,7 +35,7 @@ UKRSIB_URL = "https://ukrsibbank.com/currency-cash/"
 NUM = r"(\d{1,3}(?:[.,]\d{1,4})?)"
 
 
-class ParseError(Exception):
+class ParseError(SourceError):
     """На странице банка не нашлось ни одного курса: скорее всего, поменялась разметка."""
 
 

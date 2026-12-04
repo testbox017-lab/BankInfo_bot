@@ -208,3 +208,32 @@ def test_render_chart_png():
                       Series("Покупка", xs, [41.5 + i / 30 for i in range(31)])], xs[0], end)
     png = render(data, "USD/UAH · Монобанк · месяц", ZoneInfo("Europe/Kyiv"))
     assert png[:4] == b"\x89PNG" and len(png) > 10_000
+
+
+async def test_cache_logs_source_failure_without_traceback(caplog):
+    import logging
+
+    from bot.services.sites import ParseError
+
+    now = [0.0]
+    cache = TTLCache(10, clock=lambda: now[0])
+
+    async def ok():
+        return "old"
+
+    async def make(exc):
+        async def fetch():
+            raise exc
+        return fetch
+
+    assert await cache.get_or_fetch("k", ok) == "old"
+    for i, exc in enumerate((TimeoutError(), ParseError("Минфин: пусто"), RuntimeError("баг"))):
+        now[0] = 100 * (i + 1)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="bot.services.cache"):
+            assert await cache.get_or_fetch("k", await make(exc)) == "old"
+        (rec,) = caplog.records
+        if isinstance(exc, RuntimeError):
+            assert rec.exc_info  # неожиданная ошибка: Traceback нужен
+        else:
+            assert not rec.exc_info and type(exc).__name__ in rec.getMessage()
