@@ -3,7 +3,8 @@
 # проверяет, сделан ли он. Вызывается из deploy.sh, можно и руками.
 #   - swap 1 ГБ, если swap нет (на 1 ГБ RAM спасает от OOM при сборке образа);
 #   - права 600 на .env (там токен бота и пароль базы);
-#   - ночной бэкап базы в cron (03:30 по времени сервера).
+#   - ночной бэкап базы в cron (03:30 по времени сервера);
+#   - проверка восстановления бэкапа в cron (1-го числа, 04:00 по времени сервера).
 set -euo pipefail
 
 main() {
@@ -42,7 +43,15 @@ main() {
     printf '%s\n%s\n' "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "$line" > "$cron"
     chmod 644 "$cron"
   fi
-  chmod +x scripts/backup.sh
+  # Раз в месяц проверка, что последний бэкап восстанавливается (1-го числа, после ночного бэкапа)
+  local check=/etc/cron.d/bankinfo-restore-check
+  local check_line="0 4 1 * * root $root/scripts/restore-check.sh >> /var/log/bankinfo-restore-check.log 2>&1"
+  if [ -d /etc/cron.d ] && ! grep -qF "$check_line" "$check" 2>/dev/null; then
+    echo "==> Ставлю ежемесячную проверку восстановления бэкапа в cron ($check)"
+    printf '%s\n%s\n' "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "$check_line" > "$check"
+    chmod 644 "$check"
+  fi
+  chmod +x scripts/backup.sh scripts/restore-check.sh
 }
 
 main "$@"

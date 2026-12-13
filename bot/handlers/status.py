@@ -61,6 +61,7 @@ async def status_text(provider, health: Health, session: AsyncSession, now: date
         f"Точек истории курсов: {counts['history']}",
         "",
         f"Бэкап: {escape(_read('backup-status') or 'данных нет (бэкап ещё не запускался)')}",
+        f"Проверка восстановления: {escape(_read('restore-status') or 'ещё не было (1-го числа каждого месяца)')}",
     ]
     return "\n".join(lines)
 
