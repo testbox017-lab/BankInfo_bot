@@ -10,11 +10,11 @@ from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import asset_alerts, best_alerts, digest_prefs, input_state
+from .. import asset_alerts, best_alerts, digest_prefs, input_state, quiet
 from ..access import AccessControl
+from ..alert_labels import alert_label as _alert_label
 from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
-from ..db.models import Alert
 from ..formatting import ccy_name, rate_str
 from ..i18n import _, get_lang, set_lang
 from ..keyboards import (
@@ -39,8 +39,10 @@ from ..keyboards import (
     lang_menu,
     main_menu,
     parse_spec,
+    quiet_menu,
     settings_menu,
 )
+from ..middlewares import FORGOTTEN
 from ..notifications import side_word
 from ..quick import parse_query
 from ..services.provider import DataProvider
@@ -48,28 +50,6 @@ from ..services.sources import Source
 from .common import edit
 
 log = logging.getLogger(__name__)
-
-
-def _cond(a: Alert) -> str:
-    if a.mode == "pct" and a.threshold_pct is not None:
-        return f"±{a.threshold_pct.normalize():f}%"
-    if a.target is not None:
-        return f"{'≥' if a.mode == 'above' else '≤'} {rate_str(a.target)}"
-    return "?"
-
-
-def _alert_label(a: Alert) -> str:
-    if asset_alerts.is_asset(a.kind):
-        unit = "" if a.mode == "pct" else " " + asset_alerts.UNITS[a.kind]
-        return f"{asset_alerts.code_title(a.kind, a.ccy)}, {_cond(a)}{unit}"
-    if best_alerts.is_best(a.kind):
-        what = _("купить") if a.side == "sale" else _("продать")
-        sign = "≤" if a.side == "sale" else "≥"
-        target = rate_str(a.target) if a.target is not None else "?"
-        return f"{a.ccy}, ⭐ {best_alerts.title(a.kind)}, {what} {sign} {target}"
-    source = Source(a.kind)
-    side = "" if source is Source.NBU else ", " + (_("покупка") if a.side == "buy" else _("продажа"))
-    return f"{a.ccy}, {source.title}{side}, {_cond(a)}"
 
 
 async def _settings_text(session: AsyncSession, user_id: int) -> str:
@@ -80,6 +60,7 @@ async def _settings_text(session: AsyncSession, user_id: int) -> str:
         _("<b>Рассылка и уведомления</b>") + "\n\n"
         + _("🕘 Ежедневная сводка: {daily}").format(daily=daily) + "\n"
         + _("🔔 Уведомлений о курсе: {count}").format(count=len(alerts)) + "\n"
+        + _("🌙 Тихие часы: {hours}").format(hours=quiet.title(user.quiet_from, user.quiet_to) if user else quiet.title(None, None)) + "\n"
         + _("🌐 Язык: Русский")
     )
 
@@ -520,8 +501,29 @@ async def cmd_deleteme(message: Message) -> None:
 
 async def cb_delete_me(call: CallbackQuery, session: AsyncSession, state: FSMContext) -> None:
     await repo.delete_user(session, call.from_user.id)
+    FORGOTTEN.add(call.from_user.id)
     await state.clear()
     await edit(call, _("🗑 Ваши данные удалены."), main_menu())
+
+
+async def _quiet_screen(call: CallbackQuery, session: AsyncSession, prefix: str = "") -> None:
+    user = await repo.get_user(session, call.from_user.id)
+    start, end = (user.quiet_from, user.quiet_to) if user else (None, None)
+    text = (prefix + _("<b>🌙 Тихие часы</b>: {hours}").format(hours=quiet.title(start, end)) + "\n\n"
+            + _("В это время (по Киеву) уведомления о курсе не приходят. Разовое уведомление, которое "
+                "сработает ночью, придёт утром, когда тихие часы закончатся. Ежедневная сводка приходит "
+                "в своё время, как и раньше."))
+    await edit(call, text, quiet_menu(start, end))
+
+
+async def cb_quiet(call: CallbackQuery, session: AsyncSession) -> None:
+    await _quiet_screen(call, session)
+
+
+async def cb_quiet_set(call: CallbackQuery, callback_data: Settings, session: AsyncSession) -> None:
+    hours = None if callback_data.value == "off" else quiet.parse(callback_data.value or "")
+    await repo.set_quiet(session, call.from_user.id, *(hours or (None, None)))
+    await _quiet_screen(call, session, _("✅ Сохранено.") + "\n\n")
 
 
 LANG_PROMPT = "🌐 Выберите язык / Оберіть мову:"
@@ -568,6 +570,8 @@ def get_router() -> Router:
                             F.text & ~F.text.startswith("/"))
     router.callback_query.register(cb_best, BestAlert.filter())
     router.callback_query.register(cb_asset, AssetAlert.filter())
+    router.callback_query.register(cb_quiet, Settings.filter(F.action == "quiet"))
+    router.callback_query.register(cb_quiet_set, Settings.filter(F.action == "quiet_set"))
     router.callback_query.register(cb_lang, Settings.filter(F.action == "lang"))
     router.callback_query.register(cb_lang_set, Settings.filter(F.action == "lang_set"))
     router.message.register(cmd_settings, Command("settings"), F.chat.type == "private")

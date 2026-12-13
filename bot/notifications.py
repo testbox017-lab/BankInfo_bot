@@ -13,7 +13,8 @@ from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from . import asset_alerts, best_alerts, digest_prefs
+from . import asset_alerts, best_alerts, digest_prefs, quiet
+from .alert_labels import alert_label
 from .changes import day_changes
 from .comparison import collect
 from .constants import KYIV
@@ -285,8 +286,10 @@ async def send_daily(
 
 
 async def check_alerts(
-    sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, allowed: Allowed | None = None
+    sessionmaker: async_sessionmaker, provider: DataProvider, send: Send, allowed: Allowed | None = None,
+    now: datetime | None = None,
 ) -> int:
+    """now: время по Киеву (для тихих часов); по умолчанию текущее."""
     sent = 0
     blocked: list[int] = []
     async with sessionmaker() as s:
@@ -294,7 +297,7 @@ async def check_alerts(
         current: dict[str, dict[str, CurrencyRate]] = {}
         best: dict[str, dict[tuple[str, str], best_alerts.Best]] = {}
         assets: dict[str, dict[str, Decimal]] = {}
-        now = datetime.now(KYIV)
+        now = now or datetime.now(KYIV)
         for kind in {a.kind for a in alerts}:
             try:
                 if asset_alerts.is_asset(kind):
@@ -306,34 +309,23 @@ async def check_alerts(
             except Exception:
                 log.exception("Уведомления: не удалось получить курсы %s", kind)
         for alert in alerts:
-            if asset_alerts.is_asset(alert.kind):
-                price = assets.get(alert.kind, {}).get(alert.ccy)
-                if price is None or not alert_triggered(alert, price):
-                    continue
-                value = price
-                one_shot = alert.mode != "pct"
+            hit = _evaluate(alert, current, best, assets)
+            one_shot = alert.mode != "pct" or best_alerts.is_best(alert.kind)
+            if quiet.is_quiet(alert.user.quiet_from, alert.user.quiet_to, now.hour):
+                # Тихие часы: не шлём. Разовое уведомление запоминаем и пришлём, когда они закончатся
+                if hit is not None and one_shot and alert.night_at is None:
+                    await s.execute(update(Alert).where(Alert.id == alert.id).values(night_at=_utc_naive(now)))
+                    await s.commit()
+                continue
+            if hit is not None:
+                value, text, kb = hit
+            elif one_shot and alert.night_at is not None:
+                # Ночью порог был пройден, а сейчас уже нет: всё равно сообщаем, уведомление было разовым
+                value = alert.baseline
                 with use_lang(alert.user.lang):
-                    text = asset_alert_text(alert, price)
-                    kb = alert_message_menu(alert.kind, None if one_shot else alert.id)
-            elif best_alerts.is_best(alert.kind):
-                found = best.get(alert.kind, {}).get((alert.ccy, alert.side))
-                if found is None or not alert_triggered(alert, found.value):
-                    continue
-                with use_lang(alert.user.lang):
-                    value, text = found.value, best_alert_text(alert, found)
-                    kb = alert_message_menu(alert.kind, None, alert.ccy)
-                one_shot = True
+                    text, kb = night_text(alert, now), _message_menu(alert)
             else:
-                rate = current.get(alert.kind, {}).get(alert.ccy)
-                if rate is None:
-                    continue
-                value = rate.buy if alert.side == "buy" else rate.sale
-                if not alert_triggered(alert, value):
-                    continue
-                one_shot = alert.mode != "pct"
-                with use_lang(alert.user.lang):
-                    text = alert_text(alert, value)
-                    kb = alert_message_menu(Source(alert.kind), None if one_shot else alert.id)
+                continue
             if sent:
                 await asyncio.sleep(SEND_INTERVAL)
             result = await _safe_send(send, alert.user.chat_id, text, kb)
@@ -354,6 +346,55 @@ async def check_alerts(
             sent += 1
     await _disable_blocked(sessionmaker, blocked)
     return sent
+
+
+def _utc_naive(now: datetime) -> datetime:
+    return now.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _message_menu(alert: Alert) -> InlineKeyboardMarkup:
+    if best_alerts.is_best(alert.kind):
+        return alert_message_menu(alert.kind, None, alert.ccy)
+    one_shot = alert.mode != "pct"
+    kind: Source | str = alert.kind if asset_alerts.is_asset(alert.kind) else Source(alert.kind)
+    return alert_message_menu(kind, None if one_shot else alert.id)
+
+
+def _evaluate(
+    alert: Alert,
+    current: dict[str, dict[str, CurrencyRate]],
+    best: dict[str, dict[tuple[str, str], best_alerts.Best]],
+    assets: dict[str, dict[str, Decimal]],
+) -> tuple[Decimal, str, InlineKeyboardMarkup] | None:
+    """(значение, текст, кнопки), если уведомление сработало сейчас; None, если нет или курса нет."""
+    if asset_alerts.is_asset(alert.kind):
+        price = assets.get(alert.kind, {}).get(alert.ccy)
+        if price is None or not alert_triggered(alert, price):
+            return None
+        with use_lang(alert.user.lang):
+            return price, asset_alert_text(alert, price), _message_menu(alert)
+    if best_alerts.is_best(alert.kind):
+        found = best.get(alert.kind, {}).get((alert.ccy, alert.side))
+        if found is None or not alert_triggered(alert, found.value):
+            return None
+        with use_lang(alert.user.lang):
+            return found.value, best_alert_text(alert, found), _message_menu(alert)
+    rate = current.get(alert.kind, {}).get(alert.ccy)
+    if rate is None:
+        return None
+    value = rate.buy if alert.side == "buy" else rate.sale
+    if not alert_triggered(alert, value):
+        return None
+    with use_lang(alert.user.lang):
+        return value, alert_text(alert, value), _message_menu(alert)
+
+
+def night_text(alert: Alert, now: datetime) -> str:
+    """Разовое уведомление сработало в тихие часы, а к их концу порог уже не держится."""
+    when = alert.night_at.replace(tzinfo=timezone.utc).astimezone(now.tzinfo) if alert.night_at else now
+    return (_("🌙 Ночью, в {time}, сработало уведомление: {label}.").format(
+                time=f"{when:%H:%M}", label=escape(alert_label(alert)))
+            + "\n" + _("Сейчас порог уже не достигнут. Уведомление было разовым и удалено."))
 
 
 async def _safe_send(send: Send, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> str:
