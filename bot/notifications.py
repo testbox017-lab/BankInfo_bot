@@ -8,7 +8,7 @@ from decimal import Decimal
 from html import escape
 from typing import Protocol
 
-from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -48,6 +48,8 @@ SEND_INTERVAL = 0.05
 
 # Итог отправки: доставлено (или ошибка, повтор которой не поможет), бот заблокирован, временный сбой
 SENT, BLOCKED, RETRY = "sent", "blocked", "retry"
+# Ответы Telegram, после которых в этот чат писать бесполезно (как при блокировке бота)
+GONE = ("chat not found", "user is deactivated", "bot was kicked", "peer_id_invalid")
 
 
 Allowed = Callable[[int], bool]
@@ -366,8 +368,15 @@ async def _safe_send(send: Send, chat_id: int, text: str, reply_markup: InlineKe
             await asyncio.sleep(min(e.retry_after, 60))
             await send(chat_id, text, reply_markup) if reply_markup else await send(chat_id, text)
     except TelegramForbiddenError:
-        log.info("Чат %s заблокировал бота", chat_id)
+        # Заблокировал бота или удалил аккаунт («user is deactivated»)
+        log.info("Чат %s заблокировал бота или удалён", chat_id)
         return BLOCKED
+    except TelegramBadRequest as e:
+        if any(m in str(e).lower() for m in GONE):
+            # Чата больше нет: иначе бот пытался бы слать сюда каждый день и писать ошибку в лог
+            log.info("Чат %s не найден (%s), выключаю ему рассылку", chat_id, e)
+            return BLOCKED
+        log.exception("Не удалось отправить сообщение в чат %s", chat_id)
     except Exception as e:
         if is_transient(e):
             log.warning("Сбой связи при отправке в чат %s: %s: %s", chat_id, type(e).__name__, e)

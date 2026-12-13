@@ -42,6 +42,11 @@ class Source(str, Enum):
         return _(INFO[self].short)
 
     @property
+    def is_reference(self) -> bool:
+        """Только для справки: средний курс обменников нигде не получить, в «где выгоднее» его не выбираем."""
+        return self.bank == "obmen"
+
+    @property
     def is_privat(self) -> bool:
         return self.bank == "privat"
 
