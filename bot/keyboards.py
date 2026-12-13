@@ -7,7 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from pydantic import field_validator, model_validator
 
-from . import asset_alerts, best_alerts, digest_prefs
+from . import asset_alerts, best_alerts, digest_prefs, quiet
 from .i18n import LANG_NAMES, LANGS, N_, _
 from .services.sources import BANKS, Source, bank_sources, bank_title
 
@@ -116,6 +116,7 @@ class Settings(CallbackData, prefix="set"):
     action: Literal[
         "open", "daily", "daily_set", "alerts", "alert_del", "alert_new", "alert_kind", "alert_ccy", "alert_side",
         "alert_thr", "alert_custom", "dg_src", "dg_ccy", "dg_wd", "lang", "lang_set", "delete_me",
+        "quiet", "quiet_set",
     ]
     value: str | None = None
 
@@ -130,6 +131,8 @@ class Settings(CallbackData, prefix="set"):
             ok = v in digest_prefs.CCY_OPTIONS
         elif a == "lang_set":
             ok = v in LANGS
+        elif a == "quiet_set":
+            ok = v == "off" or (v is not None and quiet.parse(v) is not None)
         elif a == "alert_del":
             ok = v is not None and v.isdigit()
         elif a == "alert_kind":
@@ -269,11 +272,25 @@ def settings_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text=_("🕘 Ежедневная рассылка"), callback_data=Settings(action="daily"))
     kb.button(text=_("🔔 Уведомления о курсе"), callback_data=Settings(action="alerts"))
+    kb.button(text=_("🌙 Тихие часы"), callback_data=Settings(action="quiet"))
     kb.button(text=_("🌐 Язык / Мова"), callback_data=Settings(action="lang"))
     if is_admin:
         kb.button(text=_("👥 Пользователи бота"), callback_data=Access(action="list"))
     kb.button(text=_("⬅️ Меню"), callback_data=Nav(screen="menu"))
     kb.adjust(1)
+    return kb.as_markup()
+
+
+def quiet_menu(start: int | None, end: int | None) -> InlineKeyboardMarkup:
+    """Тихие часы: готовые промежутки, выключить, назад."""
+    kb = InlineKeyboardBuilder()
+    for a, b in quiet.PRESETS:
+        mark = "✅ " if (a, b) == (start, end) else ""
+        kb.button(text=f"{mark}{a:02d}–{b:02d}", callback_data=Settings(action="quiet_set", value=quiet.code(a, b)))
+    off = "✅ " if start is None else ""
+    kb.button(text=off + _("🔔 Без тихих часов"), callback_data=Settings(action="quiet_set", value="off"))
+    kb.button(text=_("⬅️ Назад"), callback_data=Settings(action="open"))
+    kb.adjust(3, 3, 1, 1)
     return kb.as_markup()
 
 

@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     Time,
@@ -49,6 +50,9 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     # Последняя активность (UTC без часового пояса, как created_at); обновляется не чаще раза в час
     last_seen: Mapped[datetime | None] = mapped_column(DateTime)
+    # Тихие часы по Киеву: с quiet_from до quiet_to уведомления о курсе не шлём; None = выключены
+    quiet_from: Mapped[int | None] = mapped_column(SmallInteger)
+    quiet_to: Mapped[int | None] = mapped_column(SmallInteger)
 
     alerts: Mapped[list["Alert"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -73,6 +77,8 @@ class Alert(Base):
     threshold_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     target: Mapped[Decimal | None] = mapped_column(Numeric(14, 5))
     baseline: Mapped[Decimal] = mapped_column(Numeric(14, 5))
+    # Разовое уведомление сработало в тихие часы (UTC без пояса): пришлём, когда они закончатся
+    night_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     user: Mapped[User] = relationship(back_populates="alerts")
 

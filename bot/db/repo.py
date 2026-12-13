@@ -2,6 +2,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -23,6 +24,18 @@ async def upsert_user(
     if user is None:
         user = User(id=user_id, chat_id=chat_id, username=username, lang=lang, name=name, last_seen=seen)
         s.add(user)
+        try:
+            await s.commit()
+        except IntegrityError:
+            # Новый человек нажал две кнопки подряд: обновления идут параллельно, и запись уже
+            # создало соседнее. Берём её; s.info["user_existed"] не даст сообщить админам дважды
+            await s.rollback()
+            existing = await s.get(User, user_id)
+            if existing is None:
+                raise
+            s.info["user_existed"] = True
+            return existing
+        return user
     elif (user.chat_id != chat_id or user.username != username or (user.lang is None and lang is not None)
           or (name is not None and user.name != name) or stale):
         if stale:
@@ -65,6 +78,14 @@ async def set_daily_time(s: AsyncSession, user_id: int, value: time | None, now:
         user.daily_time = value
         if value is not None and value <= now.time().replace(tzinfo=None):
             user.last_daily_sent = now.date()
+        await s.commit()
+
+
+async def set_quiet(s: AsyncSession, user_id: int, start: int | None, end: int | None) -> None:
+    """Тихие часы (по Киеву); None, None = выключены. Выключили: ночные уведомления придут на следующей проверке."""
+    user = await s.get(User, user_id)
+    if user:
+        user.quiet_from, user.quiet_to = start, end
         await s.commit()
 
 

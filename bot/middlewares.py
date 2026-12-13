@@ -55,7 +55,7 @@ class DbMiddleware(BaseMiddleware):
                     chat_id = saved.chat_id if saved else user.id
                 row = await repo.upsert_user(session, user.id, chat_id, user.username, detect(user.language_code),
                                              full_name(user) or None, seen=utcnow())
-                if saved is None:
+                if saved is None and not session.info.get("user_existed"):
                     await self._announce(user, session, data)
                 if row.lang:
                     set_lang(row.lang)  # язык, выбранный в настройках, важнее языка Telegram
@@ -70,11 +70,20 @@ class DbMiddleware(BaseMiddleware):
         notifier, access = data.get("notifier"), data.get("access")
         if not (self.notify_new_users and notifier and access and access.public) or access.is_admin(user.id):
             return
+        if user.id in FORGOTTEN:
+            # Сам удалил свои данные (/deleteme) и вернулся: это не новый пользователь
+            FORGOTTEN.discard(user.id)
+            return
         try:
             total = (await repo.stats(session))["users"]
             await notifier.notify("new_user", new_user_text(user, total), force=True)
         except Exception:
             log.warning("Не удалось сообщить админам о новом пользователе %s", user.id, exc_info=True)
+
+
+# Кто удалил свои данные через /deleteme: при следующем сообщении админам не пишем «Новый пользователь».
+# В памяти, до перезапуска: в базе после удаления о человеке ничего не храним
+FORGOTTEN: set[int] = set()
 
 
 def usage_key(event: TelegramObject) -> str | None:
