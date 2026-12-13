@@ -7,6 +7,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import input_state
 from ..constants import ERROR_TEXT
 from ..converter import convert, parse_amount
 from ..formatting import ccy_name, money, rate_str
@@ -69,7 +70,7 @@ async def converter_screen(
 
 async def _remember(state: FSMContext, src: str, ccy: str, direction: Direction) -> None:
     await state.set_state(ConvState.waiting_amount)
-    await state.set_data({"src": src, "ccy": ccy, "dir": direction})
+    await state.set_data(input_state.stamp({"src": src, "ccy": ccy, "dir": direction}))
 
 
 async def cb_converter(call: CallbackQuery, callback_data: Conv, provider: DataProvider, state: FSMContext,
@@ -97,7 +98,9 @@ async def cmd_converter(message: Message, provider: DataProvider, state: FSMCont
 
 
 async def msg_amount(message: Message, provider: DataProvider, state: FSMContext) -> None:
-    data = {**DEFAULT, **await state.get_data()}
+    saved = await state.get_data()
+    await input_state.leave_if_stale(state, saved)  # открыл конвертер вчера: сегодняшний текст уже не сумма
+    data = {**DEFAULT, **saved}
     direction: Direction = "sell" if data["dir"] == "sell" else "buy"
     text, kb, _ccy = await converter_screen(provider, data["src"], data["ccy"], direction, message.text)
     await message.answer(text, reply_markup=kb)

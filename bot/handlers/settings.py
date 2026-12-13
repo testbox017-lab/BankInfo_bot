@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import asset_alerts, best_alerts, digest_prefs
+from .. import asset_alerts, best_alerts, digest_prefs, input_state
 from ..access import AccessControl
 from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
@@ -42,6 +42,7 @@ from ..keyboards import (
     settings_menu,
 )
 from ..notifications import side_word
+from ..quick import parse_query
 from ..services.provider import DataProvider
 from ..services.sources import Source
 from .common import edit
@@ -283,7 +284,7 @@ async def cb_alert_custom(call: CallbackQuery, callback_data: Settings, provider
     if rate is None:
         return
     await state.set_state(AlertInput.threshold)
-    await state.set_data({"kind": kind.value, "ccy": ccy, "side": side})
+    await state.set_data(input_state.stamp({"kind": kind.value, "ccy": ccy, "side": side}))
     text = (_("{ccy}, {bank}: {what} сейчас <b>{rate}</b> UAH.").format(
                 ccy=ccy_name(ccy), bank=kind.title, what=side_word(kind, side), rate=rate_str(rate)) + "\n\n"
             + _("Напишите порог сообщением:\n"
@@ -295,6 +296,8 @@ async def cb_alert_custom(call: CallbackQuery, callback_data: Settings, provider
 
 async def msg_alert_threshold(message: Message, session: AsyncSession, provider: DataProvider, state: FSMContext) -> None:
     data = await state.get_data()
+    # Бросил ввод порога и пишет о другом («100 usd») или вернулся спустя время: отвечаем как обычно
+    await input_state.leave_if_stale(state, data, other_intent=parse_query(message.text or "") is not None)
     if "asset" in data:
         await _msg_asset_threshold(message, session, provider, state, data)
         return
@@ -387,7 +390,7 @@ async def cb_asset(call: CallbackQuery, callback_data: AssetAlert, session: Asyn
         return
     if d.step == "custom":
         await state.set_state(AlertInput.threshold)
-        await state.set_data({"asset": d.kind, "code": d.code})
+        await state.set_data(input_state.stamp({"asset": d.kind, "code": d.code}))
         await edit(call, head + "\n\n" + _("Напишите порог сообщением:\n"
                    "• число, например <code>{example}</code>: сообщу один раз, когда курс дойдёт до него;\n"
                    "• процент, например <code>1.5%</code>: буду сообщать о каждом изменении на столько.").format(

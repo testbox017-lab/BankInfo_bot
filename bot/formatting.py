@@ -133,10 +133,12 @@ Row = tuple[Source, CurrencyRate | None, datetime | None]
 
 
 def best_of(rows: list[Row], now: datetime) -> tuple[list[Source], Decimal, list[Source], Decimal] | None:
-    """(где дешевле купить, цена, где дороже продать, цена) среди свежих курсов с покупкой и продажей."""
+    """(где дешевле купить, цена, где дороже продать, цена) среди свежих курсов с покупкой и продажей.
+    Средний курс обменников (Source.is_reference) не выбираем: по нему нигде не обменяешь."""
     fresh = [
         (s, r) for s, r, at in rows
-        if r is not None and r.buy != r.sale and not (at is not None and now - at > stale_after(s))
+        if r is not None and r.buy != r.sale and not s.is_reference
+        and not (at is not None and now - at > stale_after(s))
     ]
     if not fresh:
         return None

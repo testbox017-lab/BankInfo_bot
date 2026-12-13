@@ -45,7 +45,7 @@ async def answer_query(provider: DataProvider, q: Query) -> str:
         if value is None:
             continue
         lines.append(f"{source.short}: <b>{_amount(value)}</b> {to}")
-        if source is not Source.NBU:
+        if source is not Source.NBU and not source.is_reference:  # НБУ и средний по обменникам для справки
             banks += 1
             if best is None or value > best[1]:
                 best = (source, value)
@@ -53,7 +53,7 @@ async def answer_query(provider: DataProvider, q: Query) -> str:
         return _("Ни один банк сейчас не даёт курс {pair}.").format(pair=f"{q.from_ccy} → {to}")
     if best is not None and banks > 1:
         lines += ["", "🟢 " + _("Выгоднее всего: {bank}").format(bank=best[0].title)]
-    lines += ["", _("<i>Банк покупает валюту по курсу покупки, продаёт по курсу продажи. НБУ для справки.</i>")]
+    lines += ["", _("<i>Банк покупает валюту по курсу покупки, продаёт по курсу продажи. НБУ и средний курс обменников для справки.</i>")]
     return "\n".join(lines)
 
 

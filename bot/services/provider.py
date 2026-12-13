@@ -190,5 +190,6 @@ class DataProvider:
         return datetime.fromtimestamp(ts, timezone.utc) if ts is not None else None
 
     async def close(self) -> None:
+        self._cache.cancel()
         if self._session and not self._session.closed:
             await self._session.close()
