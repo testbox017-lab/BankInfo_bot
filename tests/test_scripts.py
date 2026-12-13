@@ -1,7 +1,10 @@
 """Скрипты сервера с подменёнными docker, ssh и curl: копия вне сервера и проверка восстановления."""
+import gzip
 import os
+import re
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,7 @@ DOCKER = """#!/usr/bin/env bash
 args="$*"
 case "$args" in
   *pg_dump*) echo DUMPDATA ;;
+  *"pg_restore -f -"*) cat > /dev/null; printf 'CREATE TABLE users ();\n--\n-- PostgreSQL database dump complete\n--\n' ;;
   *pg_restore*) cat > /dev/null; [ -z "$FAIL_RESTORE" ] ;;
   *"FROM users"*) echo "${USERS:-3}" ;;
   *"FROM alerts"*) echo 2 ;;
@@ -79,10 +83,13 @@ def test_backup_sends_copy_offsite(repo):
         f.write("BACKUP_OFFSITE_HOST=root@backup.example\nBACKUP_OFFSITE_KEY=/root/.ssh/contabo_backup\n")
     res = run(root, "backup.sh", env)
     assert res.returncode == 0, res.stdout + res.stderr
-    (dump,) = backups.glob("bankinfo-*.dump")
-    args = (logs / "ssh-args").read_text()
-    assert "-i /root/.ssh/contabo_backup" in args and args.strip().endswith(f"root@backup.example {dump.name}")
-    assert (logs / "ssh-stdin").read_text() == "DUMPDATA\n"
+    args = (logs / "ssh-args").read_text().split()
+    assert args[:2] == ["-i", "/root/.ssh/contabo_backup"] and args[-2] == "root@backup.example"
+    # Имя и формат, которые принимает приёмник на сервере для копий: сегодняшняя дата по UTC, SQL в gzip
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    assert re.fullmatch(rf"bankinfo-{today}_[0-9]{{6}}\.sql\.gz", args[-1])
+    assert "PostgreSQL database dump complete" in gzip.decompress((logs / "ssh-stdin").read_bytes()).decode()
+    assert not list(backups.glob(".offsite-*"))  # временный файл убран
     assert "копия вне сервера OK" in (root / "run" / "backup-status").read_text()
 
 

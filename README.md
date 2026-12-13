@@ -260,14 +260,14 @@ docker compose up -d --build
 
 1-го числа каждого месяца в 04:00 (по времени сервера) `scripts/restore-check.sh` проверяет, что последний бэкап действительно восстанавливается: разворачивает его во временную базу `bankinfo_restore_check` в том же контейнере, считает пользователей, уведомления и историю и удаляет временную базу. Рабочая база не затрагивается. Итог пишется в `/status` («Проверка восстановления») и приходит первому админу в Telegram без звука. Запустить руками: `./scripts/restore-check.sh`, журнал: `/var/log/bankinfo-restore-check.log`.
 
-**Копия на сервер для копий.** Файл передаётся по SSH в stdin, имя файла (`bankinfo-ДАТА.dump`) идёт как команда, так что на сервере для копий ключ можно привязать к приёмнику и больше ничего не разрешать:
+**Копия на сервер для копий.** Туда уходит SQL из того же дампа, сжатый gzip (`bankinfo-ГГГГ-ММ-ДД_ЧЧММСС.sql.gz`, дата по UTC): приёмник может проверить его без PostgreSQL (`gzip -t` и строка `PostgreSQL database dump complete` в конце). Файл передаётся по SSH в stdin, имя файла идёт как команда, так что на сервере для копий ключ можно привязать к приёмнику и больше ничего не разрешать:
 
 ```
 # ~/.ssh/authorized_keys на сервере для копий
 command="/usr/local/bin/bankinfo-receive",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA… bankinfo
 ```
 
-Приёмник читает имя из `$SSH_ORIGINAL_COMMAND`, проверяет его (только `bankinfo-*.dump`) и сохраняет stdin в файл. В `.env` основного сервера:
+Приёмник читает имя из `$SSH_ORIGINAL_COMMAND`, проверяет его (только `bankinfo-*.sql.gz`) и сохраняет stdin в файл. Восстановить такую копию: `gunzip -c bankinfo-….sql.gz | docker compose exec -T db psql -U bankinfo -d bankinfo` в пустую базу. В `.env` основного сервера:
 
 ```
 BACKUP_OFFSITE_HOST=root@IP-сервера-копий
