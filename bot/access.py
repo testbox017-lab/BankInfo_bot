@@ -118,9 +118,10 @@ class AccessMiddleware(BaseMiddleware):
                 if req and req.status == "denied":
                     await event.answer(_("Администратор отклонил запрос."), show_alert=True)
                     return
-                await repo.save_access_request(s, user.id, event.message.chat.id, display_name(user), user.username)
+                chat_id = event.message.chat.id if event.message else user.id
+                await repo.save_access_request(s, user.id, chat_id, display_name(user), user.username)
                 await event.answer()
-                await event.message.edit_text(_("Запрос отправлен. Я напишу, когда администратор его одобрит."))
+                await show_screen(event, _("Запрос отправлен. Я напишу, когда администратор его одобрит."))
                 await self._notify_admins(bot, user)
                 return
             if isinstance(event, CallbackQuery):
@@ -256,7 +257,7 @@ async def cb_admin(
     action, uid, page = callback_data.action, callback_data.user_id, callback_data.page
     if action == "list":
         text, kb = await _users(session, access, page)
-        await call.message.edit_text(text, reply_markup=kb)
+        await show_screen(call, text, reply_markup=kb)
         await call.answer()
         return
     if uid is None:
@@ -266,7 +267,7 @@ async def cb_admin(
         await repo.set_access_status(session, uid, "denied")
         access.block(uid)
         text, kb = await _users(session, access, page)
-        await call.message.edit_text("Доступ закрыт.\n\n" + text, reply_markup=kb)
+        await show_screen(call, "Доступ закрыт.\n\n" + text, reply_markup=kb)
         await call.answer()
         return
 
@@ -280,14 +281,14 @@ async def cb_admin(
         access.grant(uid)
         if action == "restore":
             text, kb = await _users(session, access, page)
-            await call.message.edit_text(f"♻️ Доступ возвращён: {who}\n\n" + text, reply_markup=kb)
+            await show_screen(call, f"♻️ Доступ возвращён: {who}\n\n" + text, reply_markup=kb)
         else:
-            await call.message.edit_text(f"✅ Доступ открыт: {who}, ID <code>{uid}</code>")
+            await show_screen(call, f"✅ Доступ открыт: {who}, ID <code>{uid}</code>")
         approved = True
     else:
         await repo.set_access_status(session, uid, "denied")
         access.block(uid)
-        await call.message.edit_text(f"🚫 Запрос отклонён: {who}, ID <code>{uid}</code>")
+        await show_screen(call, f"🚫 Запрос отклонён: {who}, ID <code>{uid}</code>")
         approved = False
     await call.answer()
     # Ответ пользователю на его языке (если он уже выбирал язык), а не на языке админа
@@ -301,6 +302,17 @@ async def cb_admin(
         await bot.send_message(req.chat_id, note, reply_markup=markup)
     except Exception:
         log.exception("Не удалось сообщить пользователю %s о решении", uid)
+
+
+async def show_screen(call: CallbackQuery, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
+    """Правит экран админа; старое «недоступное» сообщение править нельзя, тогда шлём новое.
+    Иначе одобрение запроса недельной давности падало бы после записи в базу, и пользователь
+    так и не узнал бы, что доступ открыт."""
+    if isinstance(call.message, Message):
+        await call.message.edit_text(text, reply_markup=reply_markup)
+    else:
+        chat_id = call.message.chat.id if call.message else call.from_user.id
+        await call.bot.send_message(chat_id, text, reply_markup=reply_markup)
 
 
 def user_card(uid: int, user, req, alerts: int, access: AccessControl) -> str:

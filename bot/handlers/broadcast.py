@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..access import AccessControl
+from ..access import AccessControl, show_screen
 from ..db import repo
 from ..notifications import BLOCKED, RETRY, SEND_INTERVAL, _disable_blocked, _safe_send
 
@@ -81,7 +81,7 @@ async def cb_broadcast(call: CallbackQuery, callback_data: Bcast, bot: Bot, sess
         return
     if callback_data.action == "cancel":
         DRAFTS.text.pop(call.from_user.id, None)
-        await call.message.edit_text("Объявление отменено.")
+        await show_screen(call, "Объявление отменено.")
         await call.answer()
         return
     if DRAFTS.running and not DRAFTS.running.done():
@@ -93,7 +93,7 @@ async def cb_broadcast(call: CallbackQuery, callback_data: Bcast, bot: Bot, sess
         await call.answer("Черновик не найден (бот перезапускался?). Отправьте /broadcast заново.", show_alert=True)
         return
     chats = await recipients(session, access)
-    await call.message.edit_text(f"📣 Рассылаю объявление: {len(chats)} получателей. Напишу, когда закончу.")
+    await show_screen(call, f"📣 Рассылаю объявление: {len(chats)} получателей. Напишу, когда закончу.")
     await call.answer()
 
     async def send(chat_id: int, body: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:

@@ -14,18 +14,27 @@ CASHLESS_COURSE_ID = 11  # безналичный курс
 
 
 def parse_rates(payload: list[dict]) -> list[CurrencyRate]:
-    """Битую строку пропускаем с предупреждением, остальные курсы показываем."""
+    """Битую строку пропускаем с предупреждением, остальные курсы показываем.
+
+    Берём только курсы к гривне с положительными числами: нулевой курс уронил бы конвертер
+    и «100 usd» делением на ноль, а курс к другой валюте (раньше API отдавало BTC к USD)
+    бот показал бы как гривны."""
     rates = []
     for item in payload:
         try:
-            rates.append(CurrencyRate(
+            rate = CurrencyRate(
                 ccy=item["ccy"],
                 base_ccy=item["base_ccy"],
                 buy=Decimal(str(item["buy"])),
                 sale=Decimal(str(item["sale"])),
-            ))
+            )
         except (KeyError, TypeError, InvalidOperation):
             log.warning("ПриватБанк: пропускаю непонятную строку %r", item)
+            continue
+        if rate.base_ccy != "UAH" or not (rate.buy > 0 and rate.sale > 0):
+            log.warning("ПриватБанк: пропускаю строку не к гривне или с нулевым курсом %r", item)
+            continue
+        rates.append(rate)
     return rates
 
 

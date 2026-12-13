@@ -31,11 +31,11 @@ def load_config() -> Config:
         bot_token=token,
         allowed_users=users,
         admin_ids=admins,
-        cache_ttl=int(os.getenv("CACHE_TTL", "300")),
+        cache_ttl=_int("CACHE_TTL", 300, minimum=0),
         database_url=os.getenv("DATABASE_URL", "postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo"),
-        alert_check_minutes=int(os.getenv("ALERT_CHECK_MINUTES", "10")),
+        alert_check_minutes=_int("ALERT_CHECK_MINUTES", 10, minimum=1),
         public=public,
-        rate_limit_per_min=int(os.getenv("RATE_LIMIT_PER_MIN", "30")),
+        rate_limit_per_min=_int("RATE_LIMIT_PER_MIN", 30, minimum=0),
         notify_new_users=os.getenv("NOTIFY_NEW_USERS", "1").strip() != "0",
     )
 
@@ -45,3 +45,18 @@ def _ids(raw: str, name: str = "") -> frozenset[int]:
         return frozenset(int(x) for x in raw.replace(" ", "").split(",") if x)
     except ValueError:
         raise RuntimeError(f"{name}: ожидаются числовые Telegram ID через запятую, получено {raw!r}") from None
+
+
+def _int(name: str, default: int, minimum: int) -> int:
+    """Число из .env. Пустое значение = по умолчанию. ALERT_CHECK_MINUTES=0 раньше роняло планировщик
+    делением на ноль каждую минуту (не было бы ни сводок, ни уведомлений), поэтому проверяем при запуске."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise RuntimeError(f"{name}: ожидается целое число, получено {raw!r}") from None
+    if value < minimum:
+        raise RuntimeError(f"{name}: значение должно быть не меньше {minimum}, получено {value}")
+    return value

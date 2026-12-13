@@ -98,11 +98,16 @@ def _remember_file_id(entry: Entry, sent: object) -> None:
 
 async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProvider, session: AsyncSession) -> None:
     d = callback_data
+    # Старое сообщение Telegram может прислать «недоступным» (без содержимого): у такого нет
+    # edit_media и delete, поэтому вместо правки шлём график новым сообщением в личку
+    message = call.message if isinstance(call.message, Message) else None
+    chat_id = call.message.chat.id if call.message else call.from_user.id
     if d.act == "close":
-        try:
-            await call.message.delete()
-        except TelegramBadRequest:
-            pass
+        if message is not None:
+            try:
+                await message.delete()
+            except TelegramBadRequest:
+                pass
         await call.answer()
         return
     answered = False
@@ -117,7 +122,7 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
         if not answered:
             await call.answer(text, show_alert=alert)
         elif text and alert:  # на нажатие уже ответили: сообщаем обычным сообщением
-            await call.message.answer(text)
+            await call.bot.send_message(chat_id, text)
 
     try:
         if d.src in MULTI_CHARTS:
@@ -137,11 +142,11 @@ async def cb_chart(call: CallbackQuery, callback_data: Chart, provider: DataProv
     if entry is None:
         await finish(caption, alert=True)
         return
-    if d.act == "new":
-        sent = await call.message.answer_photo(_media(entry), caption=caption, reply_markup=kb)
+    if d.act == "new" or message is None:
+        sent = await call.bot.send_photo(chat_id, _media(entry), caption=caption, reply_markup=kb)
     else:
         try:
-            sent = await call.message.edit_media(InputMediaPhoto(media=_media(entry), caption=caption), reply_markup=kb)
+            sent = await message.edit_media(InputMediaPhoto(media=_media(entry), caption=caption), reply_markup=kb)
         except TelegramBadRequest as e:
             # Нажали уже выбранный период или валюту: картинка та же, Telegram отвечает «not modified»
             if "not modified" not in str(e):
