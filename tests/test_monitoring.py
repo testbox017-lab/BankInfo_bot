@@ -178,6 +178,7 @@ async def test_status_text(sm, tmp_path, monkeypatch):  # noqa: F811
     from bot.handlers import status
     (tmp_path / "version").write_text("abc123 от 01.12.2026 15:00: Мониторинг")
     (tmp_path / "backup-status").write_text("01.12.2026 05:30 OK, 12 КБ")
+    (tmp_path / "restore-status").write_text("01.12.2026 06:00 OK: bankinfo-1.dump восстанавливается")
     monkeypatch.setattr(status, "RUN_DIR", tmp_path)
     health = Health(started_at=NOW - timedelta(hours=3), last_tick=NOW - timedelta(seconds=30))
     health.down.add(Source.MONO)
@@ -188,6 +189,7 @@ async def test_status_text(sm, tmp_path, monkeypatch):  # noqa: F811
     assert "⚠️ Монобанк: 2 ч 0 мин назад" in text and "✅ ПриватБанк, наличный: 4 мин назад" in text
     assert "НБУ, официальный: ещё не запрашивали" in text
     assert "05:30 OK" in text and "Пользователей: 0" in text
+    assert "Проверка восстановления: 01.12.2026 06:00 OK" in text
 
 
 async def test_status_only_for_admins(sm):  # noqa: F811

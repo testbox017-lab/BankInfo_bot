@@ -118,6 +118,7 @@ python -m bot
 | `LOG_LEVEL` | | `INFO` | Подробность логов |
 | `HC_URL`, `HC_BACKUP_URL` | | пусто | Ссылки healthchecks.io для бота и для бэкапа (см. «Мониторинг») |
 | `BACKUP_KEEP_DAYS`, `BACKUP_TELEGRAM` | | `14`, `weekly` | Хранение бэкапов и копия админу в Telegram (см. «Бэкапы») |
+| `BACKUP_OFFSITE_HOST`, `BACKUP_OFFSITE_KEY` | | пусто | Сервер для копий (`root@IP`) и SSH-ключ к нему: бэкап уходит туда каждую ночь (см. «Бэкапы») |
 | `POSTGRES_PASSWORD` | ✅ в Docker | — | Пароль базы для docker-compose |
 | `DATABASE_URL` | без Docker | `postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo` | Строка подключения к PostgreSQL. В Docker собирается сама |
 | `CACHE_TTL` | | `300` | Сколько секунд держать ответы API в кэше |
@@ -254,7 +255,26 @@ docker compose up -d --build
 - `pg_dump` базы в `~/backups/bankinfo/bankinfo-ДАТА.dump`, архив сразу проверяется на читаемость;
 - хранятся копии за последние 14 дней (`BACKUP_KEEP_DAYS` в `.env`);
 - по понедельникам копия приходит первому админу в Telegram файлом, без звука (`BACKUP_TELEGRAM=weekly`, можно `daily` или `off`). Так копия есть и вне сервера;
-- если задан `HC_BACKUP_URL` (бесплатный [healthchecks.io](https://healthchecks.io)), сервис напишет вам, когда бэкап не прошёл или не запускался.
+- если задан `BACKUP_OFFSITE_HOST`, свежий дамп сразу уходит на отдельный сервер для копий (см. ниже). Результат виден в `/status`;
+- если задан `HC_BACKUP_URL` (бесплатный [healthchecks.io](https://healthchecks.io)), сервис напишет вам, когда бэкап не прошёл или не запускался, а также когда копия не ушла на сервер для копий.
+
+1-го числа каждого месяца в 04:00 (по времени сервера) `scripts/restore-check.sh` проверяет, что последний бэкап действительно восстанавливается: разворачивает его во временную базу `bankinfo_restore_check` в том же контейнере, считает пользователей, уведомления и историю и удаляет временную базу. Рабочая база не затрагивается. Итог пишется в `/status` («Проверка восстановления») и приходит первому админу в Telegram без звука. Запустить руками: `./scripts/restore-check.sh`, журнал: `/var/log/bankinfo-restore-check.log`.
+
+**Копия на сервер для копий.** Файл передаётся по SSH в stdin, имя файла (`bankinfo-ДАТА.dump`) идёт как команда, так что на сервере для копий ключ можно привязать к приёмнику и больше ничего не разрешать:
+
+```
+# ~/.ssh/authorized_keys на сервере для копий
+command="/usr/local/bin/bankinfo-receive",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA… bankinfo
+```
+
+Приёмник читает имя из `$SSH_ORIGINAL_COMMAND`, проверяет его (только `bankinfo-*.dump`) и сохраняет stdin в файл. В `.env` основного сервера:
+
+```
+BACKUP_OFFSITE_HOST=root@IP-сервера-копий
+BACKUP_OFFSITE_KEY=/root/.ssh/contabo_backup
+```
+
+Проверить сразу: `./scripts/backup.sh`, в конце должно быть «копия вне сервера OK». Так отправка на сервер для копий хранится в репозитории и переживёт переезд на новый сервер: достаточно перенести `.env` и ключ.
 
 Ставить ничего не нужно: cron, swap 1 ГБ и права на `.env` настраивает `scripts/server-setup.sh`, его запускает каждый деплой. Журнал бэкапов: `/var/log/bankinfo-backup.log`.
 

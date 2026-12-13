@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Бэкап базы: pg_dump в ~/backups/bankinfo, хранится BACKUP_KEEP_DAYS дней,
-# копия уходит админу в Telegram (BACKUP_TELEGRAM=weekly|daily|off).
+# копия уходит админу в Telegram (BACKUP_TELEGRAM=weekly|daily|off)
+# и, если задан BACKUP_OFFSITE_HOST, на сервер для копий по SSH.
 # Запускается cron'ом каждую ночь (cron ставит scripts/server-setup.sh), можно руками:
 #   ~/BankInfo_bot/scripts/backup.sh
 set -Eeuo pipefail
@@ -8,7 +9,7 @@ set -Eeuo pipefail
 main() {
   cd "$(dirname "$(readlink -f "$0")")/.."
 
-  local keep_days dir mode hc token admin stamp file tmp size
+  local keep_days dir mode hc token admin stamp file tmp size offsite offsite_key offsite_note="" offsite_failed=""
   keep_days="$(env_get BACKUP_KEEP_DAYS)"; keep_days="${keep_days:-14}"
   dir="$(env_get BACKUP_DIR)"; dir="${dir:-$HOME/backups/bankinfo}"
   mode="$(env_get BACKUP_TELEGRAM)"; mode="${mode:-weekly}"
@@ -32,7 +33,23 @@ main() {
   chmod 600 "$file"
   size="$(stat -c %s "$file")"
   echo "==> Готово, $((size / 1024)) КБ"
-  echo "$(TZ=Europe/Kyiv date '+%d.%m.%Y %H:%M') OK, $((size / 1024)) КБ" > run/backup-status
+
+  # Копия вне сервера: файл уходит в stdin команды ssh, имя файла передаётся как команда.
+  # На сервере для копий ключ привязан к приёмнику (command="…" в authorized_keys), см. README
+  offsite="$(env_get BACKUP_OFFSITE_HOST)"
+  offsite_key="$(env_get BACKUP_OFFSITE_KEY)"
+  if [ -n "$offsite" ]; then
+    echo "==> Копия вне сервера: $offsite"
+    if ssh ${offsite_key:+-i "$offsite_key"} -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+        "$offsite" "$(basename "$file")" < "$file"; then
+      offsite_note=", копия вне сервера OK"
+    else
+      echo "!! Копия вне сервера не ушла"
+      offsite_note=", копия вне сервера НЕ УДАЛАСЬ"
+      offsite_failed=1
+    fi
+  fi
+  echo "$(TZ=Europe/Kyiv date '+%d.%m.%Y %H:%M') OK, $((size / 1024)) КБ$offsite_note" > run/backup-status
 
   find "$dir" -name 'bankinfo-*.dump' -mtime +"$keep_days" -delete
   find "$dir" -name '*.part' -delete
@@ -56,6 +73,11 @@ main() {
     fi
   fi
 
+  if [ -n "$offsite_failed" ]; then
+    # Локальная копия есть, но вне сервера её нет: пусть healthchecks.io об этом напишет
+    [ -n "$hc" ] && curl -fsS -m 10 --retry 3 "$hc/fail" >/dev/null || true
+    exit 1
+  fi
   [ -n "$hc" ] && curl -fsS -m 10 --retry 3 "$hc" >/dev/null || true
 }
 
