@@ -128,6 +128,24 @@ async def test_parallel_link_gives_one_token(phone):
     assert len({body["token"] for _, body in results}) == 1
 
 
+async def test_repeat_that_overlaps_the_exchange(phone, monkeypatch):
+    """Повтор начался до обмена, а код ищет в базе уже после него: это не ошибка, токен тот же."""
+    code, real, held, linked = await phone.code(), api._find, asyncio.Event(), asyncio.Event()
+
+    async def slow_find(deps, hashed):
+        if not held.is_set() and hashed == app_link.token_hash(code):
+            held.set()
+            await linked.wait()
+        return await real(deps, hashed)
+
+    monkeypatch.setattr(api, "_find", slow_find)
+    repeat = asyncio.create_task(phone.call("link", code, "POST"))
+    await held.wait()
+    first = await phone.call("link", code, "POST")
+    linked.set()
+    assert first[0] == 200 and await repeat == first
+
+
 async def test_expired_code_is_rejected_and_cleaned_up(phone, monkeypatch):
     code = await phone.code()
     later = app_link.utcnow() + app_link.LINK_TTL + timedelta(seconds=1)

@@ -158,9 +158,11 @@ async def guard(request: web.Request, handler: Handler) -> web.StreamResponse:
     token = header[7:].strip() if header.startswith("Bearer ") else ""
     hashed = app_link.token_hash(token) if token else ""
     linking = request.path == "/api/v1/link"
-    if linking and (repeated := _repeated(deps, hashed, ip, now)) and await _find(deps, app_link.token_hash(repeated)):
-        return web.json_response({"token": repeated})
     dev = await _find(deps, hashed) if token else None
+    # Код уже обменян. Повтор ищем после базы: параллельный запрос мог обменять код, пока мы его искали
+    if dev is None and linking and (repeated := _repeated(deps, hashed, ip, now)):
+        if await _find(deps, app_link.token_hash(repeated)):
+            return web.json_response({"token": repeated})
     if dev is None:
         # Верный токен проходит и с адреса, где до этого много ошибались: паузу получают только неверные
         if deps.fails.full(ip, now):
