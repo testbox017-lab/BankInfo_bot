@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from .models import AccessRequest, Alert, RateSnapshot, User
+from .models import AccessRequest, Alert, AppDevice, RateSnapshot, User
 
 # last_seen пишем не чаще раза в час: для статистики активности этого хватает, а базу не дёргаем на каждое нажатие
 SEEN_EVERY = timedelta(hours=1)
@@ -141,9 +141,10 @@ async def stop_user(s: AsyncSession, user_id: int) -> tuple[bool, int]:
 
 
 async def delete_user(s: AsyncSession, user_id: int) -> None:
-    """/deleteme: удаляет пользователя и его уведомления. Запрос доступа и блокировку не трогаем:
+    """/deleteme: удаляет пользователя, его уведомления и подключённые телефоны. Запрос доступа и блокировку не трогаем:
     иначе заблокированный мог бы так снять с себя бан."""
     await s.execute(delete(Alert).where(Alert.user_id == user_id))
+    await s.execute(delete(AppDevice).where(AppDevice.user_id == user_id))
     await s.execute(delete(User).where(User.id == user_id))
     await s.commit()
 
@@ -271,6 +272,7 @@ async def set_access_status(s: AsyncSession, user_id: int, status: str) -> Acces
         if status != "approved":
             # без доступа рассылка и уведомления не нужны
             await s.execute(delete(Alert).where(Alert.user_id == user_id))
+            await s.execute(delete(AppDevice).where(AppDevice.user_id == user_id))
             await s.execute(delete(User).where(User.id == user_id))
         await s.commit()
     return req

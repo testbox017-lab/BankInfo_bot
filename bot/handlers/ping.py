@@ -27,7 +27,7 @@ from ..monitoring import Health
 from ..services import crypto, mono, nbu, privat, sites
 from ..services.provider import USER_AGENT
 from ..services.sources import Source
-from .status import _read
+from .status import read_run
 
 OK, WARN, FAIL = "🟢", "🟡", "🔴"
 PROBE_TIMEOUT = 8      # секунд на один адрес
@@ -240,8 +240,8 @@ async def ping_text(
         "",
         f"{digests.mark} Рассылки: {digests.detail}",
         "",
-        f"💾 Бэкап: {escape(_read('backup-status') or 'данных нет')}",
-        f"🏷 Версия бота: {escape(_read('version') or 'неизвестна')}",
+        f"💾 Бэкап: {escape(read_run('backup-status') or 'данных нет')}",
+        f"🏷 Версия бота: {escape(read_run('version') or 'неизвестна')}",
     ]
     marks = {tg.mark, db.mark, digests.mark, *(r.mark for r in results)}
     if FAIL in marks:

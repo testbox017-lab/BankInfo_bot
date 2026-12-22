@@ -1,0 +1,7 @@
+# Порт API для Android-приложения. Подключается строкой в .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.api.yml
+# Порт открыт только на самом сервере (127.0.0.1): в интернет его публикует `tailscale funnel` (README).
+services:
+  bot:
+    ports:
+      - "127.0.0.1:${API_PORT:?Задайте API_PORT в .env}:${API_PORT}"
