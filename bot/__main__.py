@@ -7,11 +7,14 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand, BotCommandScopeChat, InlineKeyboardMarkup
 
+from . import api
 from .access import AccessControl
 from .app import build_dispatcher
 from .config import load_config
 from .db.engine import make_engine, make_sessionmaker
 from .db.migrate import migrate
+from .handlers import app as app_handler
+from .handlers.status import read_run
 from .history import seed_provider
 from .i18n import LANGS, N_, tr
 from .monitoring import AdminNotifier, Health
@@ -40,6 +43,7 @@ ADMIN_COMMANDS = COMMANDS + [
     ("stats", "Статистика: активность, уведомления, популярное"),
     ("ping", "Проверка связи с Telegram, базой и банками"),
     ("broadcast", "Объявление всем: /broadcast текст"),
+    ("app", "Приложение для Android: подключить телефон"),
     ("ban", "Заблокировать: /ban ID"),
     ("unban", "Разблокировать: /unban ID"),
 ]
@@ -93,7 +97,7 @@ async def main() -> None:
     notifier = AdminNotifier(access.admins, send)
     health = Health(hc_url=os.getenv("HC_URL", "").strip())
     dp = build_dispatcher(provider, sessionmaker, access, notifier, health, config.rate_limit_per_min,
-                          config.notify_new_users)
+                          config.notify_new_users, config.app)
 
     await set_commands(bot, access.admins)
     try:
@@ -107,10 +111,29 @@ async def main() -> None:
         lambda: scheduler(sessionmaker, provider, send, config.alert_check_minutes, health, notifier, access.allowed),
         notifier,
     ))
+    background = [scheduler_task]
+    api_runner = None
+    if config.app.enabled:
+        notices = app_handler.Notices(bot, sessionmaker)
+        try:
+            api_runner = await api.start(api.Deps(
+                sessionmaker, provider, access, config.app, on_linked=notices.linked, on_logout=notices.logout,
+                version=lambda: read_run("version")))
+        except OSError:
+            # Сам бот важнее приложения: без API он работает как обычно
+            log.exception("API приложения не запустился, порт %s", config.app.port)
+            await notifier.notify("api", f"🛑 API приложения не запустился: порт {config.app.port} занят?")
+        background.append(asyncio.create_task(supervise(
+            "очистка QR", lambda: app_handler.cleanup_loop(sessionmaker, bot), notifier)))
+    elif config.app.port or config.app.url:
+        log.warning("API приложения выключен: задайте в .env и API_PORT, и API_FUNNEL_URL")
     try:
         await dp.start_polling(bot)
     finally:
-        scheduler_task.cancel()
+        for task in background:
+            task.cancel()
+        if api_runner:
+            await api_runner.cleanup()
         await provider.close()
         await bot.session.close()
         await engine.dispose()

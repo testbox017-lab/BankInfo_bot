@@ -20,7 +20,7 @@ from ..services.sources import Source
 RUN_DIR = Path(os.getenv("RUN_DIR", "/app/run"))
 
 
-def _read(name: str) -> str | None:
+def read_run(name: str) -> str | None:
     try:
         return (RUN_DIR / name).read_text(encoding="utf-8").strip() or None
     except OSError:
@@ -42,7 +42,7 @@ def _ago(then: datetime, now: datetime) -> str:
 async def status_text(provider, health: Health, session: AsyncSession, now: datetime) -> str:
     counts = await repo.stats(session)
     lines = ["<b>Состояние бота</b>", ""]
-    lines.append(f"Версия: {escape(_read('version') or 'неизвестна')}")
+    lines.append(f"Версия: {escape(read_run('version') or 'неизвестна')}")
     lines.append(f"Запущен: {health.started_at.astimezone(KYIV):%d.%m %H:%M} ({_ago(health.started_at, now)})")
     tick = _ago(health.last_tick, now) if health.last_tick else "ещё не было"
     lines.append(f"Планировщик: последний тик {tick}")
@@ -60,8 +60,8 @@ async def status_text(provider, health: Health, session: AsyncSession, now: date
         f"Запросов доступа ждут: {counts['pending']}",
         f"Точек истории курсов: {counts['history']}",
         "",
-        f"Бэкап: {escape(_read('backup-status') or 'данных нет (бэкап ещё не запускался)')}",
-        f"Проверка восстановления: {escape(_read('restore-status') or 'ещё не было (1-го числа каждого месяца)')}",
+        f"Бэкап: {escape(read_run('backup-status') or 'данных нет (бэкап ещё не запускался)')}",
+        f"Проверка восстановления: {escape(read_run('restore-status') or 'ещё не было (1-го числа каждого месяца)')}",
     ]
     return "\n".join(lines)
 

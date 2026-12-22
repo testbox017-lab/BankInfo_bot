@@ -4,6 +4,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import access as access_mod
 from .access import AccessControl, AccessMiddleware
+from .app_link import AppConfig
+from .handlers import app as app_handler
 from .handlers import broadcast, charts, common, compare, converter, inline, ping, quick, settings, status
 from .i18n import I18nMiddleware, _
 from .middlewares import ConverterStateReset, DbMiddleware, Usage
@@ -19,11 +21,12 @@ def build_dispatcher(
     health: Health | None = None,
     rate_limit_per_min: int = 0,
     notify_new_users: bool = False,
+    app_config: AppConfig | None = None,
 ) -> Dispatcher:
     if not isinstance(access, AccessControl):
         access = AccessControl(frozenset(access), frozenset())
     dp = Dispatcher(provider=provider, access=access, notifier=notifier, health=health or Health(),
-                    sessionmaker=sessionmaker)
+                    sessionmaker=sessionmaker, app_config=app_config or AppConfig())
     dp.errors.register(on_error)
     gate = AccessMiddleware(access, sessionmaker)
     db = DbMiddleware(sessionmaker, notify_new_users)
@@ -46,7 +49,7 @@ def build_dispatcher(
     dp.inline_query.outer_middleware(usage)
     dp.inline_query.outer_middleware(db)
     dp.include_routers(
-        access_mod.get_router(), broadcast.get_router(), status.get_router(), ping.get_router(), common.get_router(), settings.get_router(), charts.get_router(),
+        access_mod.get_router(), broadcast.get_router(), status.get_router(), ping.get_router(), app_handler.get_router(), common.get_router(), settings.get_router(), charts.get_router(),
         compare.get_router(), quick.get_router(), converter.get_router(), inline.get_router(), _fallback_router(),
         quick.get_fallback_router(),
     )

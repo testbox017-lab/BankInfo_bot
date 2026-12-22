@@ -1,5 +1,7 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from .app_link import AppConfig
 
 
 @dataclass(frozen=True)
@@ -13,6 +15,7 @@ class Config:
     public: bool = False
     rate_limit_per_min: int = 30
     notify_new_users: bool = True
+    app: AppConfig = field(default_factory=AppConfig)
 
 
 def load_config() -> Config:
@@ -37,7 +40,19 @@ def load_config() -> Config:
         public=public,
         rate_limit_per_min=_int("RATE_LIMIT_PER_MIN", 30, minimum=0),
         notify_new_users=os.getenv("NOTIFY_NEW_USERS", "1").strip() != "0",
+        app=_app(),
     )
+
+
+def _app() -> AppConfig:
+    """Android-приложение. Адрес только https: по нему с телефона уходит токен."""
+    port = _int("API_PORT", 0, minimum=0)
+    if port > 65535:
+        raise RuntimeError(f"API_PORT: порт не больше 65535, получено {port}")
+    url = os.getenv("API_FUNNEL_URL", "").strip().rstrip("/")
+    if url and not url.startswith("https://"):
+        raise RuntimeError(f"API_FUNNEL_URL: ожидается адрес https://…, получено {url!r}")
+    return AppConfig(port=port, url=url, public=os.getenv("APP_PUBLIC", "").strip() == "1")
 
 
 def _ids(raw: str, name: str = "") -> frozenset[int]:

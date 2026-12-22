@@ -108,3 +108,22 @@ class AccessRequest(Base):
     username: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16))  # pending | approved | denied
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AppDevice(Base):
+    """Телефон с Android-приложением. token_hash: sha256 токена; до подключения это одноразовый код из /app add."""
+
+    __tablename__ = "app_devices"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_app_devices_name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(32))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    linked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime)
+    # Сообщение с QR в чате: удаляем после подключения или в code_until (UTC). None = удалять нечего
+    code_until: Mapped[datetime | None] = mapped_column(DateTime)
+    code_chat: Mapped[int | None] = mapped_column(BigInteger)
+    code_msg: Mapped[int | None] = mapped_column(BigInteger)
