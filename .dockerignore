@@ -7,3 +7,4 @@ tests
 run
 .mypy_cache
 .ruff_cache
+android

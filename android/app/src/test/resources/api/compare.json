@@ -1,0 +1,109 @@
+{
+ "ccy": "USD",
+ "name": "доллар США",
+ "flag": "🇺🇸",
+ "kind": "cash",
+ "nbu": "42.2249",
+ "rows": [
+  {
+   "source": {
+    "id": "cash",
+    "title": "ПриватБанк, наличный",
+    "short": "Приват нал",
+    "bank": "privat",
+    "kind": "cash",
+    "reference": false
+   },
+   "bank_title": "ПриватБанк",
+   "buy": "42.0716",
+   "sale": "42.6654",
+   "updated_at": "2026-12-22T21:30:33+02:00",
+   "stale": false
+  },
+  {
+   "source": {
+    "id": "pumb_cash",
+    "title": "ПУМБ, наличный",
+    "short": "ПУМБ нал",
+    "bank": "pumb",
+    "kind": "cash",
+    "reference": false
+   },
+   "bank_title": "ПУМБ",
+   "buy": "42.0761",
+   "sale": "42.6699",
+   "updated_at": "2026-12-22T21:30:33+02:00",
+   "stale": false
+  },
+  {
+   "source": {
+    "id": "ukrsib_cash",
+    "title": "Укрсиббанк, в кассе",
+    "short": "Укрсиб нал",
+    "bank": "ukrsib",
+    "kind": "cash",
+    "reference": false
+   },
+   "bank_title": "Укрсиббанк",
+   "buy": "41.8327",
+   "sale": "42.4231",
+   "updated_at": "2026-12-22T21:30:33+02:00",
+   "stale": false
+  },
+  {
+   "source": {
+    "id": "abank_cash",
+    "title": "А-Банк, в отделениях",
+    "short": "А-Банк нал",
+    "bank": "abank",
+    "kind": "cash",
+    "reference": false
+   },
+   "bank_title": "А-Банк",
+   "buy": "41.887",
+   "sale": "42.4782",
+   "updated_at": "2026-12-22T21:30:33+02:00",
+   "stale": false
+  },
+  {
+   "source": {
+    "id": "oschad_cash",
+    "title": "Ощадбанк, в отделениях",
+    "short": "Ощад нал",
+    "bank": "oschad",
+    "kind": "cash",
+    "reference": false
+   },
+   "bank_title": "Ощадбанк",
+   "buy": "41.9025",
+   "sale": "42.4939",
+   "updated_at": "2026-12-22T16:30:33+02:00",
+   "stale": true
+  },
+  {
+   "source": {
+    "id": "exchange",
+    "title": "Обменники, средний по Украине",
+    "short": "Обменники",
+    "bank": "obmen",
+    "kind": "cash",
+    "reference": true
+   },
+   "bank_title": "Обменники",
+   "buy": "41.7985",
+   "sale": "42.3884",
+   "updated_at": "2026-12-22T21:30:33+02:00",
+   "stale": false
+  }
+ ],
+ "best": {
+  "buy_from": [
+   "ukrsib_cash"
+  ],
+  "buy_rate": "42.4231",
+  "sell_to": [
+   "pumb_cash"
+  ],
+  "sell_rate": "42.0761"
+ }
+}

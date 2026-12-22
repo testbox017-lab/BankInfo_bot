@@ -1,0 +1,114 @@
+# Сборка Android-приложения (папка android/).
+# PR: debug-APK в артефактах, lint и тесты. После мержа в main (изменения в android/) сам берёт следующий номер
+# (.github/scripts/app-version.sh: мелкое обновление Z+1, крупное: поднять X.Y в android/version.txt),
+# собирает подписанный APK и создаёт тег и выпуск на GitHub в этом же job (тег от GITHUB_TOKEN не запускает
+# другие workflow). Ручной тег app-vX.Y.Z тоже работает.
+name: android
+
+on:
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh"]
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh"]
+    tags: ["app-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GRADLE_VERSION: "9.6.0"
+
+jobs:
+  debug:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Debug-APK, lint, тесты
+        run: gradle -p android assembleDebug lintDebug testDebugUnitTest --stacktrace
+      - uses: actions/upload-artifact@v5
+        with:
+          name: bankinfo-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+  release:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Номер версии
+        id: ver
+        run: bash .github/scripts/app-version.sh >> "$GITHUB_OUTPUT"
+      - name: Есть ли ключ подписи
+        id: keys
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SKIP: ${{ steps.ver.outputs.skip }}
+        run: |
+          if [ "$SKIP" = "true" ]; then
+            echo "Более новый код уже выпущен, собирать нечего."
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          elif [ -z "$KS" ]; then
+            echo "::warning::Нет секрета ANDROID_KEYSTORE_BASE64, выпуск пропущен. Добавьте секреты и запустите workflow android вручную."
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v5
+        if: steps.keys.outputs.ok == '1'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v5
+        if: steps.keys.outputs.ok == '1'
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Подписанный APK
+        if: steps.keys.outputs.ok == '1'
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          echo "$KS" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          gradle -p android assembleRelease "-PappVersion=$V" --stacktrace
+          mkdir out
+          # «Что нового» для карточки обновления: коммиты приложения после прошлого выпуска
+          last=$(git tag -l 'app-v[0-9]*' --sort=-v:refname | grep -vxF "app-v$V" | head -1 || true)
+          git log --no-merges -n 12 --format='• %s' ${last:+"$last.."}"$GITHUB_SHA" -- android/app/src android/version.txt > "out/bankinfo-$V.txt"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/bankinfo-$V.apk"
+          (cd out && sha256sum "bankinfo-$V.apk" > "bankinfo-$V.apk.sha256")
+          ls -l out
+      - name: Выпуск на GitHub
+        if: steps.keys.outputs.ok == '1'
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "app-v$V" >/dev/null 2>&1; then
+            echo "Выпуск app-v$V уже есть, не трогаем."
+            exit 0
+          fi
+          gh release create "app-v$V" out/* --target "$GITHUB_SHA" --latest --title "Приложение $V" \
+            --notes "APK для ручной установки: скачайте bankinfo-$V.apk на телефон и откройте. Обновление: «⚙️ Ещё» → «🔄 Проверить обновления»."
