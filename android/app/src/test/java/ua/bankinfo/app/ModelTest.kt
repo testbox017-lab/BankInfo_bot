@@ -60,6 +60,27 @@ class ModelTest {
         assertTrue(c.usd > BigDecimal.ONE)
     }
 
+    @Test fun settings() {
+        val s = parseSettings(sample("settings"))
+        assertEquals("08:30", s.daily.time)
+        assertEquals(23 to 8, s.quiet)
+        assertEquals(listOf("bank", "best", "asset", "asset"), s.alerts.map { it.group }.sortedBy { listOf("bank", "best", "asset").indexOf(it) })
+        assertEquals(1, s.alerts.count { it.night })
+        assertEquals(1, s.alerts.count { !it.once })                // «±5%» срабатывает каждый раз
+        assertTrue(s.daily.sources.all { id -> s.daily.sourceOptions.any { it.id == id } })
+        assertEquals(listOf("metal", "crypto"), s.assets.map { it.kind })
+        assertNull(parseSettings(sample("settings").put("quiet", JSONObject.NULL)).quiet)
+    }
+
+    @Test fun plan() {
+        val now = BigDecimal("42.5")
+        assertEquals(R.string.alert_above to "43.00", alertPlan(BigDecimal("43"), now, percent = false))
+        assertEquals(R.string.alert_below to "41.00", alertPlan(BigDecimal("41"), now, percent = false))
+        assertNull(alertPlan(BigDecimal("42.50"), now, percent = false))
+        assertNull(alertPlan(BigDecimal("43"), null, percent = false))
+        assertEquals(R.string.alert_each to "1.5", alertPlan(BigDecimal("1.50"), null, percent = true))
+    }
+
     @Test fun chart() {
         val c = parseChart(sample("chart"))
         assertEquals(7, c.days)

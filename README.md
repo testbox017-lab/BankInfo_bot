@@ -184,7 +184,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 
 ## 📱 Android-приложение
 
-Приложение «Курсы банков» для Android 13 и новее: курсы банков, НБУ, металлов и криптовалют, сравнение банков с пересчётом суммы, графики. На русском и украинском. Без связи показывает последние загруженные данные.
+Приложение «Курсы банков» для Android 13 и новее: курсы банков, НБУ, металлов и криптовалют, сравнение банков с пересчётом суммы, графики, а также пороги уведомлений, ежедневная сводка и тихие часы (те же, что в боте: сами сообщения приходят в Telegram). На русском и украинском. Без связи показывает последние загруженные данные.
 
 **Установить:** скачать APK из [последнего выпуска](https://github.com/testbox017-lab/BankInfo_bot/releases/latest) на телефон и открыть. Дальше приложение само сообщает о новых версиях («⚙️ Ещё» → «🔄 Проверить обновления»).
 
@@ -194,7 +194,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 
 ### API для приложения
 
-Данные приложение берёт из API бота (только чтение). По умолчанию API выключен, и бот работает как обычно.
+Данные приложение берёт из API бота; менять через него можно только свои настройки уведомлений. По умолчанию API выключен, и бот работает как обычно.
 
 Как включить на сервере:
 
@@ -206,7 +206,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
    API_FUNNEL_URL=https://<сервер>.<tailnet>.ts.net/bank
    COMPOSE_FILE=docker-compose.yml:docker-compose.api.yml
    ```
-3. `docker compose up -d`, затем `curl http://127.0.0.1:8085/api/v1/health` должен ответить `{"ok": true, "api": 1}`.
+3. `docker compose up -d`, затем `curl http://127.0.0.1:8085/api/v1/health` должен ответить `{"ok": true, "api": 2}`.
 4. Опубликовать только API, на своём пути: `tailscale funnel --bg --https=443 --set-path=/bank/api/v1 http://127.0.0.1:8085/api/v1`.
 
 Подключить телефон: `/app add` в личном чате с ботом. Код одноразовый, действует 10 минут; в базе лежит только хеш токена. `/app list` показывает телефоны, `/app revoke имя` отключает.
@@ -220,6 +220,9 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 | `GET rates?source=cash` | Курсы источника и изменение за сутки; у НБУ ещё курс на завтра |
 | `GET compare?ccy=USD&kind=cash` | Одна валюта во всех банках и где выгоднее |
 | `GET metals`, `GET crypto` | Металлы НБУ и криптовалюты |
+| `GET settings`, `POST settings` | Сводка, тихие часы и уведомления; изменить можно `daily_time`, `weekdays`, `digest_sources`, `digest_ccys`, `quiet` |
+| `GET alerts/value?kind=cash&ccy=USD&side=sale` | Текущее значение для нового уведомления |
+| `POST alerts`, `POST alerts/delete` | Добавить (`kind`, `ccy`, `side`, `threshold`: `42.5` или `1.5%`) и удалить (`id`) уведомление |
 | `GET chart?source=cash&ccy=USD&days=30` | Точки графика; `source=all_cash` и `all_card` для всех банков |
 
 Все запросы, кроме `health`, идут с заголовком `Authorization: Bearer <токен>`; `lang=ru` или `lang=uk` меняет язык названий.

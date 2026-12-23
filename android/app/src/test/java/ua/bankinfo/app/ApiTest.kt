@@ -5,6 +5,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -88,6 +89,23 @@ class ApiTest {
         assertTrue(errorOf { phone.logout() } is NotSaved)
         assertEquals(asked, server.requestCount)            // без сети
         files.deleteRecursively()
+    }
+
+    @Test fun changedSettingsStayOnPhone() = runBlocking {
+        val files = Files.createTempDirectory("offline").toFile()
+        val offline = Offline(Offline.dir(files), "TOK")
+        answer(200, javaClass.getResource("/api/settings.json")!!.readText())
+        api(offline).addAlert(AlertTarget("cash", "USD", "buy"), "1.5%")
+        val r = server.takeRequest()
+        assertEquals("/bank/api/v1/alerts", r.url.encodedPath)
+        val body = JSONObject(r.body!!.utf8())
+        assertEquals(listOf("cash", "USD", "buy", "1.5%"), listOf("kind", "ccy", "side", "threshold").map(body::getString))
+        assertEquals("08:30", api(offline).saved().settings().daily.time)
+        answer(400, """{"error":"already_reached"}""")
+        val e = errorOf { api(offline).saveSettings(JSONObject()) }
+        assertEquals("already_reached", (e as ApiError.Rejected).error)
+        files.deleteRecursively()
+        Unit
     }
 
     @Test fun otherAnswers() {

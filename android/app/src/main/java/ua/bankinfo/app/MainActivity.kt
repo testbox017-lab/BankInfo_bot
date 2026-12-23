@@ -219,6 +219,7 @@ private enum class Tab(val icon: String, val label: Int) {
     Rates("🏦", R.string.tab_rates),
     Compare("⚖️", R.string.tab_compare),
     Charts("📈", R.string.tab_charts),
+    Alerts("🔔", R.string.tab_alerts),
     More("⚙️", R.string.tab_more),
 }
 
@@ -270,6 +271,7 @@ fun MainScreen(api: Api, prefs: Prefs, onLogout: () -> Unit) {
                         tab == Tab.More -> MoreTab(api, prefs) { askExit = true }
                         d == null -> Loader(catalog) { }
                         tab == Tab.Rates -> RatesTab(api, prefs, d.first, d.second.favourite)
+                        tab == Tab.Alerts -> AlertsTab(api, d.first)
                         tab == Tab.Compare -> CompareTab(api, prefs, d.first)
                         else -> ChartsTab(api, prefs, d.first)
                     }

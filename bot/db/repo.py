@@ -179,6 +179,7 @@ async def upsert_alert(
     alert.threshold_pct = threshold_pct
     alert.target = target
     alert.baseline = baseline
+    alert.night_at = None  # ночное срабатывание прежнего порога к новому не относится
     await s.commit()
     return alert
 

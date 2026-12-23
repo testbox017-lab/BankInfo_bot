@@ -111,6 +111,13 @@ fun errText(ctx: Context, e: Throwable): String = when (e) {
     is ApiError.BadToken -> ctx.getString(R.string.err_token)
     is ApiError.BadUrl -> ctx.getString(R.string.err_url)
     is ApiError.Source -> ctx.getString(R.string.err_source)
+    is ApiError.Rejected -> ctx.getString(
+        when (e.error) {
+            "already_reached" -> R.string.err_reached
+            "bad_threshold" -> R.string.err_threshold
+            else -> R.string.err_rejected
+        }
+    )
     is ApiError.Busy -> ctx.getString(R.string.err_busy)
     is ApiError.Server -> ctx.getString(R.string.err_server, e.code)
     is JSONException, is NumberFormatException -> ctx.getString(R.string.err_data)

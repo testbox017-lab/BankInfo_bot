@@ -23,16 +23,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 
 /**
- * «⚙️ Ещё». Порядок разделов единый для приложений всех ботов (образец: «Монитор»): подключение, язык,
- * обновление приложения, выход. Из бота только подключение, остальное работает и без связи.
+ * «⚙️ Ещё». Порядок разделов единый для приложений всех ботов (образец: «Монитор»): разделы бота (сводка, тихие
+ * часы), подключение, язык, обновление приложения, выход. Язык, обновление и выход работают и без связи.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
     var askLang by remember { mutableStateOf(false) }
     val s = rememberLoad(api, "me") { it.me() }
-    PullToRefreshBox(isRefreshing = s.busy, onRefresh = s.refresh, modifier = Modifier.fillMaxSize()) {
+    val edit = rememberSettings(api)
+    PullToRefreshBox(isRefreshing = s.busy, onRefresh = { s.refresh(); edit.load.refresh() }, modifier = Modifier.fillMaxSize()) {
         Page {
+            if (s.error == null) LoadError(edit.load)      // нет связи: об этом уже сказано в подключении
+            edit.error()?.let { ErrorText(it) }
+            edit.data?.let {
+                DigestSection(it.daily, edit)
+                QuietSection(it.quiet, edit)
+            }
             Block(stringResource(R.string.conn_title)) {
                 LoadError(s)
                 Text(stringResource(R.string.conn_url, prefs.url))
@@ -46,7 +53,7 @@ fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { askLang = true }) {
                 Text(stringResource(R.string.lang_button))
             }
-            UpdateCard(ready = !s.busy)
+            UpdateCard(ready = !s.busy && !edit.load.busy)
             Button(modifier = Modifier.fillMaxWidth(), onClick = onExit) { Text(stringResource(R.string.exit)) }
         }
     }

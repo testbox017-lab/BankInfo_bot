@@ -1,4 +1,4 @@
-"""HTTP API для Android-приложения. Пока только чтение.
+"""HTTP API для Android-приложения: курсы (чтение) и настройки уведомлений пользователя.
 
 Работает в процессе бота и включается, только когда в .env заданы API_PORT и API_FUNNEL_URL. Порт открыт
 лишь на 127.0.0.1 сервера (docker-compose.api.yml), в интернет его публикует Tailscale Funnel (README).
@@ -12,7 +12,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -20,7 +20,7 @@ from decimal import Decimal
 from aiohttp import web
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from . import app_link, history
+from . import app_link, app_settings, history
 from .access import AccessControl
 from .app_link import AppConfig
 from .changes import day_changes
@@ -38,7 +38,7 @@ from .services.sources import BANKS, Source, bank_sources, bank_title, kind_sour
 
 log = logging.getLogger(__name__)
 
-API_VERSION = 1
+API_VERSION = 2  # 2: настройки и уведомления
 SEEN_EVERY = timedelta(minutes=1)  # last_seen телефона пишем не чаще
 RATE_LIMIT, RATE_WINDOW = 120, 60.0  # запросов с одного IP
 FAIL_LIMIT, FAIL_WINDOW = 20, 600.0  # неверных токенов с одного IP
@@ -125,6 +125,10 @@ class BadRequest(Exception):
     """Неверный параметр запроса; текст это код ошибки для приложения."""
 
 
+class SourceUnavailable(Exception):
+    """Банк или сервис сейчас не ответил."""
+
+
 def client_ip(request: web.Request) -> str:
     """Все запросы приходят от tailscaled; настоящий адрес он пишет в X-Forwarded-For, стирая присланное клиентом."""
     forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
@@ -180,6 +184,8 @@ async def guard(request: web.Request, handler: Handler) -> web.StreamResponse:
             return await handler(request)
         except BadRequest as e:
             return _err(400, str(e))
+        except SourceUnavailable:
+            return _err(503, "source_unavailable")
         except web.HTTPException:
             raise
         except Exception:
@@ -425,6 +431,84 @@ async def h_chart(request: web.Request) -> web.Response:
     })
 
 
+# --- Настройки пользователя ---
+
+async def _body(request: web.Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        raise BadRequest("bad_json") from None
+    if not isinstance(body, dict):
+        raise BadRequest("bad_json")
+    return body
+
+
+async def _settings(request: web.Request) -> web.Response:
+    """Ответ на чтение и на любое изменение один: настройки целиком, приложению не нужен второй запрос."""
+    async with request.app[DEPS].sessionmaker() as s:
+        return web.json_response(await app_settings.view(s, request["device"].user_id))
+
+
+async def h_settings(request: web.Request) -> web.Response:
+    return await _settings(request)
+
+
+async def h_settings_save(request: web.Request) -> web.Response:
+    body = await _body(request)
+    async with request.app[DEPS].sessionmaker() as s:
+        try:
+            await app_settings.save(s, request["device"].user_id, body, datetime.now(KYIV))
+        except app_settings.Invalid as e:
+            raise BadRequest(str(e)) from None
+    return await _settings(request)
+
+
+async def _alert_value(request: web.Request, target: app_settings.Target) -> Decimal:
+    try:
+        value = await app_settings.current(request.app[DEPS].provider, target, datetime.now(KYIV))
+    except Exception as e:
+        log.warning("API: нет курса для уведомления %s: %r", target, e)
+        value = None
+    if value is None:
+        raise SourceUnavailable
+    return value
+
+
+def _target(params: Mapping[str, object]) -> app_settings.Target:
+    try:
+        return app_settings.target(params.get("kind"), params.get("ccy"), params.get("side", "sale"))
+    except app_settings.Invalid as e:
+        raise BadRequest(str(e)) from None
+
+
+async def h_alert_value(request: web.Request) -> web.Response:
+    """Текущее значение того, за чем хотят следить: показать рядом с полем порога."""
+    return web.json_response({"value": _dec(await _alert_value(request, _target(request.query)))})
+
+
+async def h_alert_add(request: web.Request) -> web.Response:
+    """threshold как в чате: «42.5» (один раз, когда курс дойдёт) или «1.5%» (каждое изменение)."""
+    body = await _body(request)
+    target = _target(body)
+    try:
+        threshold = app_settings.threshold(target, body.get("threshold"))
+        value = await _alert_value(request, target)
+        async with request.app[DEPS].sessionmaker() as s:
+            await app_settings.add_alert(s, request["device"].user_id, target, threshold, value)
+    except app_settings.Invalid as e:
+        raise BadRequest(str(e)) from None
+    return await _settings(request)
+
+
+async def h_alert_delete(request: web.Request) -> web.Response:
+    alert_id = (await _body(request)).get("id")
+    if type(alert_id) is not int or not 0 < alert_id < 2**31:
+        raise BadRequest("bad_id")
+    async with request.app[DEPS].sessionmaker() as s:
+        await repo.delete_alert(s, request["device"].user_id, alert_id)
+    return await _settings(request)
+
+
 def make_app(deps: Deps) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=16 * 1024)
     app[DEPS] = deps
@@ -434,6 +518,9 @@ def make_app(deps: Deps) -> web.Application:
         web.get("/api/v1/sources", h_sources), web.get("/api/v1/rates", h_rates),
         web.get("/api/v1/compare", h_compare), web.get("/api/v1/metals", h_metals),
         web.get("/api/v1/crypto", h_crypto), web.get("/api/v1/chart", h_chart),
+        web.get("/api/v1/settings", h_settings), web.post("/api/v1/settings", h_settings_save),
+        web.get("/api/v1/alerts/value", h_alert_value), web.post("/api/v1/alerts", h_alert_add),
+        web.post("/api/v1/alerts/delete", h_alert_delete),
     ])
     return app
 
