@@ -226,11 +226,22 @@
     <string name="widget_saved">⚠️ не обновилось, курсы за %1$s · 🔄 обновить</string>
     <string name="widget_retry">🔄 нажмите, чтобы обновить</string>
     <string name="widget_add">➕ Виджет на главный экран</string>
-    <string name="widget_hint">Показывает банк, который вы последним выбрали в «Курсах». Если кнопка не сработала: долгое нажатие на главном экране → «Виджеты» (на Xiaomi и POCO внизу списка, «Android-виджеты»).</string>
+    <string name="widget_hint">Виджетов может быть несколько, у каждого свои банк и валюты: нажмите на виджет в этом списке. Если кнопка не сработала: долгое нажатие на главном экране → «Виджеты» (на Xiaomi и POCO внизу списка, «Android-виджеты»).</string>
     <string name="lock_title">🔒 Вход по отпечатку</string>
     <string name="lock_hint">Отпечаток, лицо или PIN телефона при открытии приложения. Уведомления и виджет видны без него.</string>
     <string name="lock_missing">Сначала включите на телефоне блокировку экрана.</string>
     <string name="lock_confirm">Подтвердите, что это вы</string>
     <string name="lock_prompt">Подтвердите, что это вы, чтобы открыть приложение</string>
     <string name="lock_open">Открыть</string>
+    <string name="back">← Назад</string>
+    <string name="rate_alert">🔔 Добавить уведомление</string>
+    <string name="rates_tap">Нажмите на валюту: график и уведомление о курсе.</string>
+    <string name="asset_tap">Нажмите на строку, чтобы добавить уведомление.</string>
+    <string name="widget_title">🧩 Виджеты</string>
+    <string name="widget_setup">Настройка виджета</string>
+    <string name="widget_bank">Банк</string>
+    <string name="widget_follow">Как в «Курсах»</string>
+    <string name="widget_ccys">Валюты</string>
+    <string name="widget_auto">основные</string>
+    <string name="widget_fits">Не больше %1$d. Сколько из них видно, зависит от высоты виджета: её можно изменить на главном экране.</string>
 </resources>

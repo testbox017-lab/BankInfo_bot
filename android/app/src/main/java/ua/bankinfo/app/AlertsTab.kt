@@ -18,6 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,27 +35,31 @@ import java.math.BigDecimal
 
 /** «🔔 Сигналы»: уведомления о курсе, те же, что в боте, и история всех сообщений, пришедших на телефон. */
 @Composable
-fun AlertsTab(api: Api, catalog: Catalog?, history: Boolean, onHistory: (Boolean) -> Unit, onOpen: (Note) -> Unit, waiting: @Composable () -> Unit) {
+fun AlertsTab(
+    api: Api, catalog: Catalog?, history: Boolean, onHistory: (Boolean) -> Unit, onOpen: (Note) -> Unit,
+    start: String?, onStarted: () -> Unit, waiting: @Composable () -> Unit,
+) {
     Column {
         Chips(listOf(false to stringResource(R.string.alerts_mine), true to stringResource(R.string.history_title)), history, onSelect = onHistory)
         when {
             history -> HistoryList(onOpen)
             catalog == null -> waiting()
-            else -> MyAlerts(api, catalog)
+            else -> MyAlerts(api, catalog, start, onStarted)
         }
     }
 }
 
 @Composable
-private fun MyAlerts(api: Api, catalog: Catalog) {
+private fun MyAlerts(api: Api, catalog: Catalog, start: String?, onStarted: () -> Unit) {
     val edit = rememberSettings(api)
     var adding by rememberSaveable { mutableStateOf(false) }
     var remove by remember { mutableStateOf<AlertItem?>(null) }
     val data = edit.data
-    fun close() { adding = false; edit.forgetError() }
-    BackHandler(enabled = adding, onBack = ::close)
-    if (adding && data != null) {
-        NewAlert(api, catalog, data, edit, ::close)
+    fun close() { adding = false; onStarted(); edit.forgetError() }
+    val form = adding || start != null
+    BackHandler(enabled = form, onBack = ::close)
+    if (form && data != null) {
+        key(start) { NewAlert(api, catalog, data, edit, start.orEmpty(), ::close) }
         return
     }
     Loader(edit.load) { loaded ->
@@ -95,13 +100,16 @@ private const val BANK = "bank"
 private const val BEST = "best"
 private val PERCENTS = listOf("0.5", "1", "2", "5")
 
-/** Новое уведомление на одном экране: за чем следить, что сейчас и порог. */
+/** Новое уведомление на одном экране: за чем следить, что сейчас и порог. [start]: «вид/код», выбранные в «Курсах», или пусто. */
 @Composable
-private fun NewAlert(api: Api, catalog: Catalog, s: Settings, edit: SettingsEdit, onClose: () -> Unit) {
-    var what by rememberSaveable { mutableStateOf(BANK) }
-    var savedSource by rememberSaveable { mutableStateOf(catalog.sources.first().id) }
+private fun NewAlert(api: Api, catalog: Catalog, s: Settings, edit: SettingsEdit, start: String, onClose: () -> Unit) {
+    val startKind = start.substringBefore('/')
+    val startCode = start.substringAfter('/', "")
+    val startWhat = if (s.assets.any { it.kind == startKind }) startKind else BANK
+    var what by rememberSaveable { mutableStateOf(startWhat) }
+    var savedSource by rememberSaveable { mutableStateOf(startKind.takeIf { k -> catalog.sources.any { it.id == k } } ?: catalog.sources.first().id) }
     var savedBest by rememberSaveable { mutableStateOf(s.best.first().id) }
-    var savedCode by rememberSaveable(what) { mutableStateOf("") }
+    var savedCode by rememberSaveable(what) { mutableStateOf(if (what == startWhat) startCode else "") }
     var side by rememberSaveable { mutableStateOf("sale") }
     var pct by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
@@ -114,7 +122,7 @@ private fun NewAlert(api: Api, catalog: Catalog, s: Settings, edit: SettingsEdit
     val codes = when {
         asset != null -> asset.codes
         what == BEST -> s.bestCcys.map { Option(it, it) }
-        else -> (own ?: catalog.compare.map { it.code }).map { Option(it, it) }
+        else -> (own ?: (catalog.compare.map { it.code } + startCode).filter { it.isNotEmpty() }.distinct()).map { Option(it, it) }
     }
     val code = codes.firstOrNull { it.id == savedCode }?.id ?: codes.first().id
     val sided = asset == null && !(what == BANK && source.kind == "official")

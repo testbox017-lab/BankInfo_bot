@@ -52,6 +52,17 @@
             </intent-filter>
         </service>
 
+        <!-- настройка виджета: её открывают и лаунчер (долгое нажатие на виджете), и «Ещё» -->
+        <activity
+            android:name=".WidgetActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- виджет с курсами (Widget.kt) -->
         <receiver
             android:name=".RatesWidget"

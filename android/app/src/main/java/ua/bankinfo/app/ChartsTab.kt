@@ -70,9 +70,7 @@ fun ChartsTab(api: Api, prefs: Prefs, catalog: Catalog) {
             source,
         ) { savedSource = it; prefs.choose("chart_source", it) }
         Chips(codes.map { it to it }, ccy) { savedCcy = it; prefs.choose("chart_ccy", it) }
-        Chips(
-            catalog.periods.map { it to if (it == 365) stringResource(R.string.year) else stringResource(R.string.days, it) }, days,
-        ) { savedDays = it.toString(); prefs.choose("chart_days", it.toString()) }
+        Periods(catalog, days) { savedDays = it.toString(); prefs.choose("chart_days", it.toString()) }
         Loader(rememberLoad(api, "chart/$source/$ccy/$days") { it.chart(source, ccy, days) }) { d ->
             val title = if (source in all) stringResource(R.string.chart_all_title, ccy)
             else (catalog.sources.first { it.id == source }.title + ", " + ccy).let { stringResource(R.string.chart_one_title, it) }
@@ -85,12 +83,17 @@ fun ChartsTab(api: Api, prefs: Prefs, catalog: Catalog) {
     }
 }
 
+@Composable
+fun Periods(catalog: Catalog, days: Int, onSelect: (Int) -> Unit) = Chips(
+    catalog.periods.map { it to if (it == 365) stringResource(R.string.year) else stringResource(R.string.days, it) }, days, onSelect = onSelect,
+)
+
 // Восемь цветов различимы и при дальтонизме; порядок не менять (светлая и тёмная тема)
 private val LIGHT = listOf(0xFF257DE0, 0xFFF47230, 0xFF00B894, 0xFFF2A600, 0xFFEE7FAC, 0xFF008A17, 0xFF6A4CE2, 0xFFEC4647).map { Color(it) }
 private val DARK = listOf(0xFF338CED, 0xFFE76624, 0xFF00A888, 0xFFD28E05, 0xFFE24D8B, 0xFF0AAC23, 0xFF9887EF, 0xFFEB6263).map { Color(it) }
 
 @Composable
-private fun ChartCard(d: Chart, title: String, slots: List<String>) {
+fun ChartCard(d: Chart, title: String, slots: List<String>) {
     var hidden by rememberSaveable(d.source) { mutableStateOf(emptyList<String>()) }
     var at by remember(d.source, d.ccy, d.days) { mutableStateOf<Long?>(null) }
     val palette = if (isSystemInDarkTheme()) DARK else LIGHT
