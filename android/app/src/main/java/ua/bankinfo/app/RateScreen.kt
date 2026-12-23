@@ -40,7 +40,7 @@ fun RateScreen(api: Api, prefs: Prefs, catalog: Catalog, d: Rates, r: Rate, onAl
                 Periods(catalog, days) { days = it; prefs.choose("chart_days", it.toString()) }
                 LoadError(chart)
                 val c = chart.data
-                if (c != null) ChartCard(c, stringResource(R.string.chart_one_title, code), emptyList())
+                if (c != null) ChartCard(c, stringResource(R.string.chart_one_title, code), emptyList(), rememberMarks(api, d.source.id, code))
                 else if (chart.busy) Text(stringResource(R.string.loading))
             }
         }

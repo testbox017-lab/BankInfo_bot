@@ -244,4 +244,15 @@
     <string name="widget_ccys">Валюты</string>
     <string name="widget_auto">основные</string>
     <string name="widget_fits">Не больше %1$d. Сколько из них видно, зависит от высоты виджета: её можно изменить на главном экране.</string>
+    <string name="widget_best_cash">⭐ Где выгоднее, наличные</string>
+    <string name="widget_best_card">⭐ Где выгоднее, карта</string>
+    <string name="widget_sell">Продать</string>
+    <string name="widget_buy">Купить</string>
+    <string name="chart_mark">🔔 Порог вашего уведомления: %1$s</string>
+    <string name="chart_mark_off">🔔 Порог вашего уведомления: %1$s, за пределами графика</string>
+    <string name="ccys_mine">⭐ Мои валюты</string>
+    <string name="ccys_text">Выбранные валюты будут вверху во всех банках, остальные свёрнуты.</string>
+    <string name="ccys_reset">Показывать все</string>
+    <string name="ccys_more">▼ Ещё валюты: %1$d</string>
+    <string name="ccys_less">▲ Свернуть</string>
 </resources>

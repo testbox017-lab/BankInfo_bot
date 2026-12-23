@@ -246,4 +246,15 @@
     <string name="widget_ccys">Валюти</string>
     <string name="widget_auto">основні</string>
     <string name="widget_fits">Не більше %1$d. Скільки з них видно, залежить від висоти віджета: її можна змінити на головному екрані.</string>
+    <string name="widget_best_cash">⭐ Де вигідніше, готівка</string>
+    <string name="widget_best_card">⭐ Де вигідніше, картка</string>
+    <string name="widget_sell">Продати</string>
+    <string name="widget_buy">Купити</string>
+    <string name="chart_mark">🔔 Поріг вашого сповіщення: %1$s</string>
+    <string name="chart_mark_off">🔔 Поріг вашого сповіщення: %1$s, за межами графіка</string>
+    <string name="ccys_mine">⭐ Мої валюти</string>
+    <string name="ccys_text">Вибрані валюти будуть угорі в усіх банках, решта згорнута.</string>
+    <string name="ccys_reset">Показувати всі</string>
+    <string name="ccys_more">▼ Ще валюти: %1$d</string>
+    <string name="ccys_less">▲ Згорнути</string>
 </resources>

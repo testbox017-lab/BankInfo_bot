@@ -42,7 +42,10 @@ data class Line(val label: String, val points: List<Point>)
 data class Chart(val source: String, val ccy: String, val days: Int, val start: Long, val end: Long, val since: String?, val lines: List<Line>)
 
 /** Уведомление о курсе, как в боте. [once]: сработает один раз; [night]: сработало в тихие часы и ждёт утра. */
-data class AlertItem(val id: Int, val group: String, val label: String, val once: Boolean, val night: Boolean)
+data class AlertItem(
+    val id: Int, val group: String, val label: String, val once: Boolean, val night: Boolean,
+    val kind: String = "", val ccy: String = "", val side: String = "", val target: BigDecimal? = null,
+)
 /** За чем следит новое уведомление: kind это id источника, best_cash, best_card, metal или crypto. */
 data class AlertTarget(val kind: String, val ccy: String, val side: String)
 data class Option(val id: String, val title: String)
@@ -129,7 +132,8 @@ fun parseSettings(o: JSONObject): Settings {
         ),
         o.optJSONArray("quiet")?.let { it.getInt(0) to it.getInt(1) },
         o.getJSONArray("alerts").list {
-            AlertItem(it.getInt("id"), it.getString("group"), it.getString("label"), it.getBoolean("once"), it.getBoolean("night"))
+            AlertItem(it.getInt("id"), it.getString("group"), it.getString("label"), it.getBoolean("once"), it.getBoolean("night"),
+                it.optString("kind"), it.optString("ccy"), it.optString("side"), it.dec("target"))
         },
         o.getJSONArray("assets").list { a ->
             Asset(

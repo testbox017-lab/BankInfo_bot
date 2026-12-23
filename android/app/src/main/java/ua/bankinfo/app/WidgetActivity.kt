@@ -87,13 +87,16 @@ private fun WidgetSettings(id: Int, onSave: (String, List<String>) -> Unit) {
         }
         Block(stringResource(R.string.widget_bank)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (listOf("" to stringResource(R.string.widget_follow)) + c.sources.map { it.id to it.short }).forEach { (s, title) ->
+                (listOf(
+                    "" to stringResource(R.string.widget_follow), Widget.BEST_CASH to stringResource(R.string.widget_best_cash),
+                    Widget.BEST_CARD to stringResource(R.string.widget_best_card),
+                ) + c.sources.map { it.id to it.short }).forEach { (s, title) ->
                     FilterChip(selected = s == source, onClick = { source = s }, label = { Text(title) })
                 }
             }
         }
-        // валюты выбранного банка; пока не загрузились или банк «как в Курсах», общий список
-        val own = if (source.isEmpty()) null else rememberLoad(api, "ccys/$source") { it.rates(source) }.data?.rates?.map { it.ccy.code }
+        // валюты выбранного банка; пока не загрузились, банк «как в Курсах» или сравниваем все банки, общий список
+        val own = if (source.isEmpty() || source in Widget.BEST) null else rememberLoad(api, "ccys/$source") { it.rates(source) }.data?.rates?.map { it.ccy.code }
         val known = own?.ifEmpty { null } ?: c.compare.map { it.code }
         val chosen = codes.filter { it in known }
         Block(stringResource(R.string.widget_ccys)) {
