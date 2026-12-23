@@ -203,7 +203,7 @@
     <string name="push_battery">🔋 Настройки приложения в Android</string>
     <string name="push_kinds">Какие виды показывать на этом телефоне</string>
     <string name="push_kinds_hint">Выключенные не появляются в шторке, но остаются в истории. В Telegram всё приходит, как раньше.</string>
-    <string name="push_no_google">⚠️ Firebase не ответил. Проверьте интернет и сервисы Google на телефоне.</string>
+    <string name="push_no_google">⚠️ Firebase не ответил: %1$s. Проверьте интернет и сервисы Google на телефоне.</string>
     <string name="kind_rate">Сигналы о курсе</string>
     <string name="kind_digest">Ежедневная сводка</string>
     <string name="kind_news">Объявления бота</string>

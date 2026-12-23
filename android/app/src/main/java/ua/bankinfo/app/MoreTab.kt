@@ -83,8 +83,8 @@ private fun PushSection(api: Api, prefs: Prefs, me: Me?) {
                 ctx.getString(R.string.push_no_link)
             } catch (e: ApiError) {
                 if (e is ApiError.Server && e.code == 404) ctx.getString(R.string.push_off_server) else errText(ctx, e)
-            } catch (_: Exception) {        // Firebase не выдал адрес: нет сервисов Google или связи с ними
-                ctx.getString(R.string.push_no_google)
+            } catch (e: Exception) {        // Firebase не выдал адрес: нет сервисов Google или связи с ними
+                ctx.getString(R.string.push_no_google, rootCause(e))
             }
         },
         probe = api::pushTest,

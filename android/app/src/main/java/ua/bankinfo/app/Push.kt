@@ -198,6 +198,12 @@ object Push {
     }
 }
 
+/** Код самого Firebase (SERVICE_NOT_AVAILABLE, FIS_AUTH_ERROR…): он лежит в глубине цепочки причин. */
+fun rootCause(e: Throwable): String {
+    val last = generateSequence(e) { it.cause }.take(10).last()
+    return last.message?.take(200) ?: last.javaClass.simpleName
+}
+
 private const val EXTRA = "note_"
 
 private fun Note.putTo(i: Intent) {

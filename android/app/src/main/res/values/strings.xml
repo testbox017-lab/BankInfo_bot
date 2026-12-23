@@ -205,7 +205,7 @@
     <string name="push_battery">🔋 Налаштування додатка в Android</string>
     <string name="push_kinds">Які види показувати на цьому телефоні</string>
     <string name="push_kinds_hint">Вимкнені не з\'являються у шторці, але залишаються в історії. У Telegram усе надходить, як раніше.</string>
-    <string name="push_no_google">⚠️ Firebase не відповів. Перевірте інтернет і сервіси Google на телефоні.</string>
+    <string name="push_no_google">⚠️ Firebase не відповів: %1$s. Перевірте інтернет і сервіси Google на телефоні.</string>
     <string name="kind_rate">Сигнали про курс</string>
     <string name="kind_digest">Щоденне зведення</string>
     <string name="kind_news">Оголошення бота</string>
