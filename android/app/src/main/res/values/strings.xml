@@ -225,7 +225,7 @@
     <string name="widget_not_linked">📱 Підключіть телефон до бота в застосунку</string>
     <string name="widget_offline">⚠️ Немає зв\'язку з ботом</string>
     <string name="widget_updated">🔄 оновлено %1$s · натисніть, щоб оновити</string>
-    <string name="widget_saved">⚠️ немає зв\'язку, дані за %1$s · 🔄 оновити</string>
+    <string name="widget_saved">⚠️ не оновилося, курси за %1$s · 🔄 оновити</string>
     <string name="widget_retry">🔄 натисніть, щоб оновити</string>
     <string name="widget_add">➕ Віджет на головний екран</string>
     <string name="widget_hint">Показує банк, який ви останнім вибрали в «Курсах». Якщо кнопка не спрацювала: довге натискання на головному екрані → «Віджети» (на Xiaomi і POCO внизу списку, «Віджети Android»).</string>

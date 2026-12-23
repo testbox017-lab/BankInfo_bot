@@ -124,11 +124,17 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize()) {
                     val change by Session.changes.collectAsState()
-                    if (prefs.lock && !Lock.open.value) LockScreen()
-                    else if (remember(change) { prefs.linked }) {
-                        // новое подключение: все экраны с нуля
-                        key(remember(change) { prefs.token }) {
-                            MainScreen(remember { Session.api(ctx) }, prefs, note) { Session.logout(ctx) }
+                    val linked = remember(change) { prefs.linked }
+                    val screens = rememberSaveableStateHolder()
+                    // без подключения закрывать нечего, а отпечаток посреди сканирования QR только помешал бы
+                    if (linked && prefs.lock && !Lock.open.value) LockScreen()
+                    else if (linked) {
+                        // новое подключение: все экраны с нуля; после отпечатка: то же место, что и до него
+                        val token = remember(change) { prefs.token }
+                        key(token) {
+                            screens.SaveableStateProvider(token.hashCode()) {
+                                MainScreen(remember { Session.api(ctx) }, prefs, note) { Session.logout(ctx) }
+                            }
                         }
                         if (linkText.value != null) AskRelink(
                             onYes = { Session.logout(ctx) },    // ссылка остаётся: её заберёт экран подключения
