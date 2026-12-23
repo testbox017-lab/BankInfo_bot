@@ -18,7 +18,6 @@ from ..db import repo
 from ..formatting import ccy_name, rate_str
 from ..i18n import _, get_lang, set_lang
 from ..keyboards import (
-    TARGET_RE,
     AssetAlert,
     BestAlert,
     Nav,
@@ -47,6 +46,7 @@ from ..notifications import side_word
 from ..quick import parse_query
 from ..services.provider import DataProvider
 from ..services.sources import Source
+from ..thresholds import parse_threshold
 from .common import edit
 
 log = logging.getLogger(__name__)
@@ -239,23 +239,6 @@ async def cb_alert_thr(
 
 class AlertInput(StatesGroup):
     threshold = State()
-
-
-# Порог в процентах: до 50% (больше не бывает и не влезет в Numeric(6, 2))
-MAX_PCT = Decimal(50)
-
-
-def parse_threshold(text: str) -> tuple[str, Decimal] | None:
-    """«41.85» или «41,85» -> ("level", 41.85); «1.5%» -> ("pct", 1.5). None, если не похоже на порог."""
-    raw = text.strip().replace(",", ".").replace(" ", "")
-    pct = raw.endswith("%")
-    raw = raw.removesuffix("%")
-    if not TARGET_RE.match(raw):
-        return None
-    value = Decimal(raw)
-    if value <= 0 or (pct and value > MAX_PCT):
-        return None
-    return ("pct", value.quantize(Decimal("0.01"))) if pct else ("level", value)
 
 
 async def cb_alert_custom(call: CallbackQuery, callback_data: Settings, provider: DataProvider, state: FSMContext) -> None:

@@ -40,8 +40,23 @@ data class Point(val t: Long, val v: Double)
 data class Line(val label: String, val points: List<Point>)
 data class Chart(val source: String, val ccy: String, val days: Int, val start: Long, val end: Long, val since: String?, val lines: List<Line>)
 
+/** Уведомление о курсе, как в боте. [once]: сработает один раз; [night]: сработало в тихие часы и ждёт утра. */
+data class AlertItem(val id: Int, val group: String, val label: String, val once: Boolean, val night: Boolean)
+/** За чем следит новое уведомление: kind это id источника, best_cash, best_card, metal или crypto. */
+data class AlertTarget(val kind: String, val ccy: String, val side: String)
+data class Option(val id: String, val title: String)
+data class Asset(val kind: String, val title: String, val unit: String, val codes: List<Option>)
+data class Daily(
+    val time: String?, val weekdays: Boolean, val sources: List<String>, val ccys: List<String>,
+    val sourceOptions: List<Option>, val ccyOptions: List<String>,
+)
+data class Settings(
+    val daily: Daily, val quiet: Pair<Int, Int>?, val alerts: List<AlertItem>,
+    val assets: List<Asset>, val best: List<Option>, val bestCcys: List<String>,
+)
+
 private fun <T> JSONArray.list(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
-private fun JSONArray.strings(): Set<String> = (0 until length()).map { getString(it) }.toSet()
+private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
 private fun JSONObject.str(name: String): String? = if (isNull(name)) null else getString(name)
 private fun JSONObject.dec(name: String): BigDecimal? = str(name)?.let { BigDecimal(it) }
 
@@ -79,8 +94,8 @@ fun parseCompare(o: JSONObject) = Compare(
     },
     o.optJSONObject("best")?.let { b ->
         Best(
-            b.getJSONArray("buy_from").strings(), BigDecimal(b.getString("buy_rate")),
-            b.getJSONArray("sell_to").strings(), BigDecimal(b.getString("sell_rate")),
+            b.getJSONArray("buy_from").strings().toSet(), BigDecimal(b.getString("buy_rate")),
+            b.getJSONArray("sell_to").strings().toSet(), BigDecimal(b.getString("sell_rate")),
         )
     },
 )
@@ -100,3 +115,26 @@ fun parseChart(o: JSONObject) = Chart(
         Line(s.getString("label"), (0 until p.length()).map { i -> p.getJSONArray(i).let { Point(it.getLong(0), it.getDouble(1)) } })
     },
 )
+
+fun parseSettings(o: JSONObject): Settings {
+    val d = o.getJSONObject("daily")
+    return Settings(
+        Daily(
+            d.str("time"), d.getBoolean("weekdays"), d.getJSONArray("sources").strings(), d.getJSONArray("ccys").strings(),
+            d.getJSONArray("source_options").list { Option(it.getString("id"), it.getString("title")) },
+            d.getJSONArray("ccy_options").strings(),
+        ),
+        o.optJSONArray("quiet")?.let { it.getInt(0) to it.getInt(1) },
+        o.getJSONArray("alerts").list {
+            AlertItem(it.getInt("id"), it.getString("group"), it.getString("label"), it.getBoolean("once"), it.getBoolean("night"))
+        },
+        o.getJSONArray("assets").list { a ->
+            Asset(
+                a.getString("kind"), a.getString("title"), a.getString("unit"),
+                a.getJSONArray("codes").list { Option(it.getString("code"), it.getString("title")) },
+            )
+        },
+        o.getJSONArray("best").list { Option(it.getString("kind"), it.getString("title")) },
+        o.getJSONArray("best_ccys").strings(),
+    )
+}

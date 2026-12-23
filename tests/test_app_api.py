@@ -65,11 +65,11 @@ class Phone:
         assert uri.startswith("bankinfo://link?") and query["f"] == [URL]
         return query["t"][0]
 
-    async def call(self, path, token="", method="GET", ip="1.1.1.1"):
+    async def call(self, path, token="", method="GET", ip="1.1.1.1", json=None):
         headers = {"X-Forwarded-For": ip}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        async with self.client.request(method, f"/api/v1/{path}", headers=headers) as r:
+        async with self.client.request(method, f"/api/v1/{path}", headers=headers, json=json) as r:
             return r.status, await r.json()
 
     async def link(self, args=""):
@@ -238,7 +238,7 @@ async def test_stranger_and_disabled_app(phone, sm):  # noqa: F811
 
 async def test_wrong_tokens_are_paused_but_right_one_passes(phone):
     token = await phone.link()
-    assert await phone.call("health") == (200, {"ok": True, "api": 1})
+    assert await phone.call("health") == (200, {"ok": True, "api": api.API_VERSION})
     assert await phone.call("me") == (401, {"error": "unauthorized"})
     for _ in range(api.FAIL_LIMIT):
         await phone.call("me", "wrong")

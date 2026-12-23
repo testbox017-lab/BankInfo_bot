@@ -43,7 +43,7 @@ fun RatesTab(api: Api, prefs: Prefs, catalog: Catalog, favourite: String) {
             pick(next?.let { list -> (list.firstOrNull { it.kind == kind } ?: list.first()).id } ?: id)
         }
         if (bank != null && bank.sources.size > 1) Chips(
-            bank.sources.map { it.id to stringResource(if (it.kind == "cash") R.string.cash else R.string.card) }, source, ::pick,
+            bank.sources.map { it.id to stringResource(if (it.kind == "cash") R.string.cash else R.string.card) }, source, onSelect = ::pick,
         )
         when (source) {
             METALS -> Loader(rememberLoad(api, METALS) { it.metals() }) { MetalList(it) }

@@ -23,18 +23,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Строка кнопок выбора с прокруткой вбок; выбранная при открытии экрана видна. */
 @Composable
-fun <T> Chips(items: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+fun <T> Chips(items: List<Pair<T, String>>, selected: T, inset: Dp = 12.dp, onSelect: (T) -> Unit) {
     val view = remember { BringIntoViewRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
         view.bringIntoView()
     }
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = inset),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items.forEach { (id, title) ->

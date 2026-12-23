@@ -12,6 +12,7 @@ import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -22,6 +23,7 @@ sealed class ApiError(msg: String) : Exception(msg) {
     class BadToken : ApiError("unauthorized")
     class BadUrl : ApiError("bad_url")
     class Source : ApiError("source_unavailable")          // банк или НБУ не ответил боту
+    class Rejected(val error: String) : ApiError(error)    // бот не принял значение (400)
     class Busy : ApiError("too_many")                      // 429: ограничение частоты
     class Server(val code: Int) : ApiError("HTTP $code")
 }
@@ -46,7 +48,7 @@ suspend fun Call.await(): Reply = suspendCancellableCoroutine { cont ->
 }
 
 /**
- * Клиент HTTP API бота (bot/api.py), только чтение.
+ * Клиент HTTP API бота (bot/api.py). Менять можно только свои настройки уведомлений.
  * onRejected: бот сам ответил, что токен больше не действует (/app revoke), см. Session.
  */
 class Api(
@@ -91,6 +93,7 @@ class Api(
                 ApiError.BadToken()
             }
             r.code == 503 && error == "source_unavailable" -> ApiError.Source()
+            r.code == 400 -> ApiError.Rejected(error)
             r.code == 429 -> ApiError.Busy()
             else -> ApiError.Server(r.code)
         }
@@ -132,6 +135,25 @@ class Api(
     suspend fun crypto(): Crypto = parseCrypto(json("/api/v1/crypto?lang=$lang", timeout = 40))
     suspend fun chart(source: String, ccy: String, days: Int): Chart =
         parseChart(json("/api/v1/chart?source=$source&ccy=$ccy&days=$days&lang=$lang", timeout = 60))
+
+    private val settingsPath = "/api/v1/settings?lang=$lang"
+    suspend fun settings(): Settings = parseSettings(json(settingsPath))
+
+    /** Изменение настроек: бот отвечает настройками целиком, они же остаются на телефоне для показа без связи. */
+    private suspend fun change(path: String, body: JSONObject): Settings {
+        val o = json("$path?lang=$lang", body, timeout = 40)
+        offline?.put(settingsPath, o.toString().toByteArray())
+        return parseSettings(o)
+    }
+
+    suspend fun saveSettings(changes: JSONObject): Settings = change("/api/v1/settings", changes)
+    suspend fun addAlert(t: AlertTarget, threshold: String): Settings = change(
+        "/api/v1/alerts",
+        JSONObject().put("kind", t.kind).put("ccy", t.ccy).put("side", t.side).put("threshold", threshold),
+    )
+    suspend fun deleteAlert(id: Int): Settings = change("/api/v1/alerts/delete", JSONObject().put("id", id))
+    suspend fun alertValue(t: AlertTarget): BigDecimal =
+        BigDecimal(json("/api/v1/alerts/value?kind=${t.kind}&ccy=${t.ccy}&side=${t.side}", timeout = 40).getString("value"))
 
     companion object {
         private val TOKEN_ERRORS = setOf("unauthorized", "link_required")

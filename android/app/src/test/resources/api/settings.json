@@ -1,0 +1,214 @@
+{
+ "daily": {
+  "time": "08:30",
+  "weekdays": false,
+  "sources": [
+   "cash",
+   "cashless",
+   "mono",
+   "nbu",
+   "best",
+   "metals",
+   "week"
+  ],
+  "ccys": [
+   "USD",
+   "EUR",
+   "PLN",
+   "GBP"
+  ],
+  "source_options": [
+   {
+    "id": "cash",
+    "title": "Приват нал"
+   },
+   {
+    "id": "cashless",
+    "title": "Приват безнал"
+   },
+   {
+    "id": "mono",
+    "title": "Моно"
+   },
+   {
+    "id": "nbu",
+    "title": "НБУ"
+   },
+   {
+    "id": "pumb_cash",
+    "title": "ПУМБ нал"
+   },
+   {
+    "id": "pumb_card",
+    "title": "ПУМБ карта"
+   },
+   {
+    "id": "ukrsib_cash",
+    "title": "Укрсиб нал"
+   },
+   {
+    "id": "ukrsib_card",
+    "title": "Укрсиб онлайн"
+   },
+   {
+    "id": "abank_cash",
+    "title": "А-Банк нал"
+   },
+   {
+    "id": "abank_card",
+    "title": "А-Банк карта"
+   },
+   {
+    "id": "oschad_cash",
+    "title": "Ощад нал"
+   },
+   {
+    "id": "otp_card",
+    "title": "ОТП"
+   },
+   {
+    "id": "exchange",
+    "title": "Обменники"
+   },
+   {
+    "id": "best",
+    "title": "Где выгоднее"
+   },
+   {
+    "id": "metals",
+    "title": "Металлы"
+   },
+   {
+    "id": "crypto",
+    "title": "Крипта"
+   },
+   {
+    "id": "week",
+    "title": "Итоги недели (пн)"
+   }
+  ],
+  "ccy_options": [
+   "USD",
+   "EUR",
+   "PLN",
+   "GBP",
+   "CHF",
+   "CZK"
+  ]
+ },
+ "quiet": [
+  23,
+  8
+ ],
+ "alerts": [
+  {
+   "id": 2,
+   "group": "best",
+   "label": "EUR, ⭐ лучший курс, карта / онлайн, купить ≤ 48.00",
+   "once": true,
+   "night": false
+  },
+  {
+   "id": 1,
+   "group": "bank",
+   "label": "USD, ПриватБанк, наличный, покупка, ≥ 43.00",
+   "once": true,
+   "night": false
+  },
+  {
+   "id": 3,
+   "group": "asset",
+   "label": "BTC (Bitcoin), ±5%",
+   "once": false,
+   "night": true
+  },
+  {
+   "id": 4,
+   "group": "asset",
+   "label": "Золото, ≥ 190 000.00 UAH",
+   "once": true,
+   "night": false
+  }
+ ],
+ "assets": [
+  {
+   "kind": "metal",
+   "title": "металлы НБУ",
+   "unit": "UAH за унцию",
+   "codes": [
+    {
+     "code": "XAU",
+     "title": "Золото"
+    },
+    {
+     "code": "XAG",
+     "title": "Серебро"
+    },
+    {
+     "code": "XPT",
+     "title": "Платина"
+    },
+    {
+     "code": "XPD",
+     "title": "Палладий"
+    }
+   ]
+  },
+  {
+   "kind": "crypto",
+   "title": "криптовалюта",
+   "unit": "USD",
+   "codes": [
+    {
+     "code": "BTC",
+     "title": "BTC (Bitcoin)"
+    },
+    {
+     "code": "ETH",
+     "title": "ETH (Ethereum)"
+    },
+    {
+     "code": "USDT",
+     "title": "USDT (Tether)"
+    },
+    {
+     "code": "BNB",
+     "title": "BNB"
+    },
+    {
+     "code": "SOL",
+     "title": "SOL (Solana)"
+    },
+    {
+     "code": "XRP",
+     "title": "XRP"
+    },
+    {
+     "code": "TON",
+     "title": "TON (Toncoin)"
+    },
+    {
+     "code": "DOGE",
+     "title": "DOGE (Dogecoin)"
+    }
+   ]
+  }
+ ],
+ "best": [
+  {
+   "kind": "best_cash",
+   "title": "наличные"
+  },
+  {
+   "kind": "best_card",
+   "title": "карта / онлайн"
+  }
+ ],
+ "best_ccys": [
+  "USD",
+  "EUR",
+  "PLN",
+  "GBP"
+ ],
+ "max_pct": 50
+}
