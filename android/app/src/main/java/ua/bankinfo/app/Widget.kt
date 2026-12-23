@@ -9,11 +9,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.Instant
 
 /**
  * Виджет: валюты банка. Банк и валюты у каждого виджета свои (WidgetActivity), без настройки это последний
@@ -111,10 +113,10 @@ object Widget {
         val token = prefs.token
         // виджеты одного банка обновляет один запрос; банки загружаются сразу все, предел времени общий
         coroutineScope {
-            ids(context).groupBy { actual(context, it) }.forEach { (source, ids) ->
+            groups(context).forEach { (source, ids) ->
                 launch {
                     val fresh = try {
-                        withTimeoutOrNull(LOAD_MS) { load(Session.api(context), source) }
+                        withTimeoutOrNull(LOAD_MS) { load(context, Session.api(context), source, ids) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -134,14 +136,14 @@ object Widget {
     suspend fun redraw(context: Context) {
         if (ids(context).isEmpty()) return
         if (!Prefs(context).linked) return disconnected(context)
-        ids(context).groupBy { actual(context, it) }.forEach { (source, ids) -> last(context, ids, source) }
+        groups(context).forEach { (source, ids) -> last(context, ids, source) }
     }
 
     /** Последние курсы, сохранённые на телефоне, с пометкой, какого они времени. */
     private suspend fun last(context: Context, ids: List<Int>, source: String) {
         val saved = Session.api(context).saved()
         val d = try {
-            load(saved, source)
+            load(context, saved, source, ids)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -150,7 +152,18 @@ object Widget {
         draw(context, ids, d, context.getString(R.string.widget_saved, timeText(Instant.ofEpochMilli(saved.savedAt))))
     }
 
-    private suspend fun load(api: Api, source: String): Rates = api.rates(source.ifBlank { api.me().favourite })
+    private fun groups(context: Context): Map<String, List<Int>> = ids(context).groupBy { actual(context, it) }
+
+    /** Что показать: курсы одного банка или, для «где выгоднее», сравнение банков по каждой валюте. */
+    private class Shown(val rates: Rates?, val best: List<Compare>, val title: String)
+
+    private suspend fun load(context: Context, api: Api, source: String, ids: List<Int>): Shown {
+        if (source !in BEST) return api.rates(source.ifBlank { api.me().favourite }).let { Shown(it, emptyList(), it.source.title) }
+        val known = api.sources().compare.map { it.code }
+        val need = ids.flatMap { bestCodes(known, codes(context, it)) }.distinct()
+        val rows = coroutineScope { need.map { async { api.compare(it, if (source == BEST_CASH) "cash" else "card") } }.awaitAll() }
+        return Shown(null, rows, context.getString(if (source == BEST_CASH) R.string.widget_best_cash else R.string.widget_best_card))
+    }
 
     // ----- рисование -----
 
@@ -174,13 +187,37 @@ object Widget {
         ids.forEach { manager(context).updateAppWidget(it, v) }
     }
 
-    private fun draw(context: Context, ids: List<Int>, d: Rates, time: String) = ids.forEach { id ->
+    private fun draw(context: Context, ids: List<Int>, d: Shown, time: String) = ids.forEach { id ->
         // в вертикальном положении телефона высота виджета приходит как MAX_HEIGHT, в dp
         val height = manager(context).getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
-        val rates = widgetRates(d.rates, height, codes(context, id))
-        val single = rates.all { it.single }
         val v = views(context)
-        v.setTextViewText(R.id.w_title, d.source.title)
+        v.setTextViewText(R.id.w_title, d.title)
+        v.setTextViewText(R.id.w_time, time)
+        if (d.rates != null) drawBank(context, v, d.rates, widgetRates(d.rates.rates, height, codes(context, id)))
+        else drawBest(context, v, bestCodes(d.best.map { it.ccy.code }, codes(context, id)).take(fits(height, BEST_DP))
+            .mapNotNull { code -> d.best.firstOrNull { it.ccy.code == code } })
+        store(context).edit().putString("title_$id", d.title).apply()
+        manager(context).updateAppWidget(id, v)
+    }
+
+    private fun drawBest(context: Context, v: RemoteViews, rows: List<Compare>) {
+        v.setTextViewText(R.id.w_buy, context.getString(R.string.widget_sell))
+        v.setTextViewText(R.id.w_sale, context.getString(R.string.widget_buy))
+        v.setViewVisibility(R.id.w_note, View.GONE)
+        rows.forEach { c ->
+            fun banks(ids: Set<String>?) = c.rows.filter { it.source.id in ids.orEmpty() }.joinToString(", ") { it.bank }
+            val row = RemoteViews(context.packageName, R.layout.widget_best)
+            row.setTextViewText(R.id.b_name, "${c.ccy.flag} ${c.ccy.code}")
+            row.setTextViewText(R.id.b_sell, c.best?.let { rateText(it.sellRate) } ?: "—")
+            row.setTextViewText(R.id.b_sell_bank, banks(c.best?.sellTo))
+            row.setTextViewText(R.id.b_buy, c.best?.let { rateText(it.buyRate) } ?: "—")
+            row.setTextViewText(R.id.b_buy_bank, banks(c.best?.buyFrom))
+            v.addView(R.id.w_rows, row)
+        }
+    }
+
+    private fun drawBank(context: Context, v: RemoteViews, d: Rates, rates: List<Rate>) {
+        val single = rates.all { it.single }
         v.setTextViewText(R.id.w_buy, if (single) "" else context.getString(R.string.col_buy))
         v.setTextViewText(R.id.w_sale, context.getString(if (single) R.string.col_official else R.string.col_sale))
         v.setViewVisibility(R.id.w_note, if (rates.isEmpty()) View.VISIBLE else View.GONE)
@@ -193,26 +230,34 @@ object Widget {
             row.setTextViewText(R.id.r_sale, rateText(r.sale))
             v.addView(R.id.w_rows, row)
         }
-        store(context).edit().putString("title_$id", d.source.title).apply()
-        val stale = if (d.stale) timeText(d.at)?.let { context.getString(R.string.data_stale, it) } else null
-        v.setTextViewText(R.id.w_time, stale ?: time)
-        manager(context).updateAppWidget(id, v)
+        if (d.stale) timeText(d.at)?.let { v.setTextViewText(R.id.w_time, context.getString(R.string.data_stale, it)) }
     }
+
+    // «источники» виджета «где выгоднее»
+    const val BEST_CASH = "best_cash"
+    const val BEST_CARD = "best_card"
+    val BEST = listOf(BEST_CASH, BEST_CARD)
 
     const val CHOICE = "widget"     // банк виджета в Prefs.choice
 }
 
 private const val ROW_DP = 23
+private const val BEST_DP = 40      // в строке «где выгоднее» ещё и название банка
 private const val REST_DP = 58      // заголовок, строка времени и поля
 
 const val WIDGET_MAX = 6
 
+private fun fits(heightDp: Int, rowDp: Int): Int = if (heightDp <= 0) 3 else ((heightDp - REST_DP) / rowDp).coerceIn(1, WIDGET_MAX)
+
+/** Валюты виджета «где выгоднее»: выбранные из тех, что бот сравнивает, а без выбора основные. */
+fun bestCodes(known: List<String>, chosen: List<String>): List<String> =
+    chosen.filter { it in known }.ifEmpty { MAIN.filter { it in known } }
+
 /** Валюты, которые помещаются в виджет высотой [heightDp] (0: неизвестна): выбранные [codes], а без выбора сначала основные. */
 fun widgetRates(rates: List<Rate>, heightDp: Int, codes: List<String> = emptyList()): List<Rate> {
-    val fits = if (heightDp <= 0) 3 else ((heightDp - REST_DP) / ROW_DP).coerceIn(1, WIDGET_MAX)
     val own = rates.filter { it.ccy.code in codes }
     val main = MAIN.mapNotNull { code -> rates.firstOrNull { it.ccy.code == code } }
     val all = main + rates.filter { it !in main }
     // выбранных валют у этого банка нет: показываем основные, а не пустой виджет
-    return all.filter { it in own || own.isEmpty() }.take(fits)
+    return all.filter { it in own || own.isEmpty() }.take(fits(heightDp, ROW_DP))
 }

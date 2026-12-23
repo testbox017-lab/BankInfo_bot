@@ -66,6 +66,9 @@ async def test_alerts(app):
     _, s = await app("alerts", {"kind": "best_cash", "ccy": "USD", "side": "sale", "threshold": "40"})
     assert {a["group"] for a in s["alerts"]} == {"bank", "best", "asset"}
     assert {a["label"]: a["once"] for a in s["alerts"]}["USD, ПриватБанк, наличный, продажа, ±1.5%"] is False
+    # порог для линии на графике; у «изменится на %» его нет
+    assert {(a["kind"], a["ccy"], a["side"]): a["target"] for a in s["alerts"]} == {
+        ("cash", "USD", "buy"): "41.5", ("cash", "USD", "sale"): None, ("crypto", "BTC", "sale"): "90000", ("best_cash", "USD", "sale"): "40"}
     async with app.phone.sm() as db:
         by_kind = {(a.kind, a.side): a for a in await repo.list_alerts(db, 1)}
         assert by_kind["crypto", "sale"].mode == "below" and by_kind["crypto", "sale"].baseline == 97000

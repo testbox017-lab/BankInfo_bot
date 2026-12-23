@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -78,7 +80,7 @@ fun ChartsTab(api: Api, prefs: Prefs, catalog: Catalog) {
             val slots = if (source !in all) emptyList() else catalog.sources
                 .filter { it.kind == if (source == ALL_CASH) "cash" else "card" }
                 .map { s -> catalog.banks.first { it.id == s.bank }.title }
-            ChartCard(d, title, slots)
+            ChartCard(d, title, slots, rememberMarks(api, source, ccy))
         }
     }
 }
@@ -88,12 +90,32 @@ fun Periods(catalog: Catalog, days: Int, onSelect: (Int) -> Unit) = Chips(
     catalog.periods.map { it to if (it == 365) stringResource(R.string.year) else stringResource(R.string.days, it) }, days, onSelect = onSelect,
 )
 
+/** Пороги моих уведомлений для этого графика. У «всех банков» на графике продажа, поэтому и пороги только продажи. */
+@Composable
+fun rememberMarks(api: Api, source: String, ccy: String): List<BigDecimal> {
+    val alerts = rememberLoad(api, "settings") { it.settings() }.data?.alerts.orEmpty()
+    return marksOf(alerts, source, ccy)
+}
+
+fun marksOf(alerts: List<AlertItem>, source: String, ccy: String): List<BigDecimal> {
+    val kind = when (source) { ALL_CASH -> "best_cash"; ALL_CARD -> "best_card"; else -> source }
+    return alerts.filter { it.kind == kind && it.ccy == ccy && (kind == source || it.side == "sale") }
+        .mapNotNull { it.target }.distinctBy { it.stripTrailingZeros() }.sorted()
+}
+
+/** Границы графика вместе с порогами. Далёкий порог не входит: ради него линия курса сплющилась бы. */
+fun plotRange(low: Double, high: Double, marks: List<Double>): Pair<Double, Double> {
+    val room = maxOf((high - low) * 1.5, high * 0.02)
+    val near = marks.filter { it >= low - room && it <= high + room }
+    return minOf(low, near.minOrNull() ?: low) to maxOf(high, near.maxOrNull() ?: high)
+}
+
 // Восемь цветов различимы и при дальтонизме; порядок не менять (светлая и тёмная тема)
 private val LIGHT = listOf(0xFF257DE0, 0xFFF47230, 0xFF00B894, 0xFFF2A600, 0xFFEE7FAC, 0xFF008A17, 0xFF6A4CE2, 0xFFEC4647).map { Color(it) }
 private val DARK = listOf(0xFF338CED, 0xFFE76624, 0xFF00A888, 0xFFD28E05, 0xFFE24D8B, 0xFF0AAC23, 0xFF9887EF, 0xFFEB6263).map { Color(it) }
 
 @Composable
-fun ChartCard(d: Chart, title: String, slots: List<String>) {
+fun ChartCard(d: Chart, title: String, slots: List<String>, marks: List<BigDecimal> = emptyList()) {
     var hidden by rememberSaveable(d.source) { mutableStateOf(emptyList<String>()) }
     var at by remember(d.source, d.ccy, d.days) { mutableStateOf<Long?>(null) }
     val palette = if (isSystemInDarkTheme()) DARK else LIGHT
@@ -109,7 +131,9 @@ fun ChartCard(d: Chart, title: String, slots: List<String>) {
                 time?.let { timeText(Instant.ofEpochSecond(it)) } ?: stringResource(R.string.chart_now),
                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
             )
-            Plot(d, shown.map { d.lines[it] to color(it) }, time) { at = it }
+            val values = shown.flatMap { d.lines[it].points }.map { it.v }
+            val range = plotRange(values.min(), values.max(), marks.map { it.toDouble() })
+            Plot(d, shown.map { d.lines[it] to color(it) }, range, marks.map { it.toDouble() }.filter { it in range.first..range.second }, time) { at = it }
             d.lines.forEachIndexed { i, line ->
                 val on = i in shown
                 val value = (if (time == null) line.points.lastOrNull()?.v else line.at(time))?.let { rateText(it) } ?: "—"
@@ -126,7 +150,10 @@ fun ChartCard(d: Chart, title: String, slots: List<String>) {
                     Text(value, style = digits())
                 }
             }
-            val values = shown.flatMap { d.lines[it].points }.map { it.v }
+            marks.forEach { m ->
+                val off = m.toDouble() !in range.first..range.second
+                Hint(stringResource(if (off) R.string.chart_mark_off else R.string.chart_mark, rateText(m)))
+            }
             Hint(stringResource(R.string.chart_range, rateText(values.min()), rateText(values.max())))
             Hint(stringResource(R.string.chart_tap))
             if (d.lines.size > 1 && slots.isNotEmpty()) Hint(stringResource(R.string.chart_legend_tap))
@@ -140,7 +167,9 @@ private val MONTH = DateTimeFormatter.ofPattern("MM.yy")
 
 /** Линии ступенями: курс держится, пока банк его не сменит. Касание ставит отметку времени. */
 @Composable
-private fun Plot(d: Chart, lines: List<Pair<Line, Color>>, at: Long?, onAt: (Long) -> Unit) {
+private fun Plot(
+    d: Chart, lines: List<Pair<Line, Color>>, range: Pair<Double, Double>, levels: List<Double>, at: Long?, onAt: (Long) -> Unit,
+) {
     val measurer = rememberTextMeasurer()
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -148,9 +177,7 @@ private fun Plot(d: Chart, lines: List<Pair<Line, Color>>, at: Long?, onAt: (Lon
     val surface = MaterialTheme.colorScheme.surfaceContainerHighest
     val style = digits(MaterialTheme.typography.labelSmall).copy(color = muted)
 
-    val values = lines.flatMap { (l, _) -> l.points.map { it.v } }
-    val low = values.min()
-    val high = values.max()
+    val (low, high) = range
     // у ровной линии всё равно нужен запас сверху и снизу
     val pad = maxOf((high - low) * 0.08, high * 0.0005)
     val marks = ticks(low - pad, high + pad)
@@ -201,6 +228,9 @@ private fun Plot(d: Chart, lines: List<Pair<Line, Color>>, at: Long?, onAt: (Lon
             }
             path.lineTo(x(d.end), y(line.points.last().v))      // последний курс действует и сейчас
             drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        levels.forEach { m ->     // порог уведомления: штриховая линия
+            drawLine(ink, Offset(left, y(m)), Offset(size.width, y(m)), 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())))
         }
         if (at != null) {
             drawLine(ink.copy(alpha = 0.5f), Offset(x(at), top), Offset(x(at), bottom), 1.dp.toPx())

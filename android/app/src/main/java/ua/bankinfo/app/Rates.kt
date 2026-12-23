@@ -3,15 +3,24 @@ package ua.bankinfo.app
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,13 +76,13 @@ fun RatesTab(api: Api, prefs: Prefs, catalog: Catalog, favourite: String, onAler
         when (source) {
             METALS -> Loader(rememberLoad(api, METALS) { it.metals() }) { d -> MetalList(d) { onAlert("metal", it) } }
             CRYPTO -> Loader(rememberLoad(api, CRYPTO) { it.crypto() }) { d -> CoinList(d) { onAlert("crypto", it) } }
-            else -> load?.let { l -> Loader(l) { d -> RateList(d) { opened = it } } }
+            else -> load?.let { l -> Loader(l) { d -> RateList(prefs, d) { opened = it } } }
         }
     }
 }
 
 @Composable
-private fun RateList(d: Rates, onOpen: (String) -> Unit) {
+private fun RateList(prefs: Prefs, d: Rates, onOpen: (String) -> Unit) {
     if (d.rates.isEmpty()) {
         Text(stringResource(R.string.rates_empty))
         return
@@ -83,11 +92,53 @@ private fun RateList(d: Rates, onOpen: (String) -> Unit) {
         val main = d.next.filter { it.ccy.code in MAIN }
         RateTable(main.ifEmpty { d.next.take(MAIN.size) }, header = false)
     }
-    Block(d.source.title) { RateTable(d.rates, header = true, onOpen = onOpen) }
+    var mine by remember { mutableStateOf(prefs.choice("my_ccys", "").split(",").filter { it.isNotEmpty() }) }
+    var all by rememberSaveable { mutableStateOf(false) }       // показать и остальные
+    var choose by rememberSaveable { mutableStateOf(false) }
+    val (top, rest) = splitMine(d.rates, mine)
+    Block(d.source.title) {
+        RateTable(top, header = true, onOpen = onOpen)
+        if (rest.isNotEmpty()) {
+            TextButton(onClick = { all = !all }) { Text(stringResource(if (all) R.string.ccys_less else R.string.ccys_more, rest.size)) }
+            if (all) RateTable(rest, header = false, onOpen = onOpen)
+        }
+        OutlinedButton(onClick = { choose = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.ccys_mine)) }
+    }
+    if (choose) MyCurrencies(d.rates.map { it.ccy }, mine, onClose = { choose = false }) {
+        mine = it
+        prefs.choose("my_ccys", it.joinToString(","))
+    }
     DataTime(d.at, d.stale)
     Hint(stringResource(R.string.rates_tap))
     Hint(stringResource(if (d.rates.all { it.single }) R.string.nbu_hint else R.string.rates_hint))
 }
+
+/** Свои валюты и остальные, порядок как у банка. Свои не выбраны или у банка их нет: остальных нет, видны все. */
+fun splitMine(rates: List<Rate>, mine: List<String>): Pair<List<Rate>, List<Rate>> {
+    val (top, rest) = rates.partition { it.ccy.code in mine }
+    return if (top.isEmpty()) rates to emptyList() else top to rest
+}
+
+/** Выбор своих валют, один на все банки. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MyCurrencies(known: List<Ccy>, mine: List<String>, onClose: () -> Unit, onChange: (List<String>) -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(stringResource(R.string.ccys_mine)) },
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(stringResource(R.string.ccys_text))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                known.forEach { c ->
+                    val on = c.code in mine
+                    FilterChip(selected = on, onClick = { onChange(if (on) mine - c.code else mine + c.code) }, label = { Text("${c.flag} ${c.code}") })
+                }
+            }
+        }
+    },
+    confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.close)) } },
+    dismissButton = { if (mine.isNotEmpty()) TextButton(onClick = { onChange(emptyList()) }) { Text(stringResource(R.string.ccys_reset)) } },
+)
 
 val MAIN = listOf("USD", "EUR", "PLN", "GBP")
 

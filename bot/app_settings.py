@@ -29,7 +29,10 @@ class Invalid(ValueError):
 
 def _alert(a: Alert) -> dict:
     group = "asset" if asset_alerts.is_asset(a.kind) else "best" if best_alerts.is_best(a.kind) else "bank"
-    return {"id": a.id, "group": group, "label": alert_label(a), "once": a.mode != "pct", "night": a.night_at is not None}
+    return {"id": a.id, "group": group, "label": alert_label(a), "once": a.mode != "pct", "night": a.night_at is not None,
+            # порог на графике в приложении; у «изменится на %» постоянного уровня нет
+            "kind": a.kind, "ccy": a.ccy, "side": a.side,
+            "target": format(a.target.normalize(), "f") if a.target is not None else None}
 
 
 async def view(s: AsyncSession, user_id: int) -> dict:
