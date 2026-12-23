@@ -9,7 +9,8 @@ import java.math.BigDecimal
  * точки графика числами.
  */
 
-data class Me(val device: String, val version: String, val favourite: String)
+/** push: на сервере настроены push-уведомления; null: бот старый и о них не знает. */
+data class Me(val device: String, val version: String, val favourite: String, val push: Boolean? = null)
 
 data class Src(val id: String, val title: String, val short: String, val bank: String, val kind: String, val reference: Boolean)
 data class Bank(val id: String, val title: String, val sources: List<Src>)
@@ -60,7 +61,9 @@ private fun JSONArray.strings(): List<String> = (0 until length()).map { getStri
 private fun JSONObject.str(name: String): String? = if (isNull(name)) null else getString(name)
 private fun JSONObject.dec(name: String): BigDecimal? = str(name)?.let { BigDecimal(it) }
 
-fun parseMe(o: JSONObject) = Me(o.optString("device"), o.optString("version"), o.optString("favourite"))
+fun parseMe(o: JSONObject) = Me(
+    o.optString("device"), o.optString("version"), o.optString("favourite"), if (o.has("push")) o.getBoolean("push") else null,
+)
 
 private fun src(o: JSONObject) = Src(
     o.getString("id"), o.getString("title"), o.getString("short"), o.getString("bank"), o.getString("kind"),

@@ -21,10 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.CancellationException
 
 /**
  * «⚙️ Ещё». Порядок разделов единый для приложений всех ботов (образец: «Монитор»): разделы бота (сводка, тихие
- * часы), подключение, язык, обновление приложения, выход. Язык, обновление и выход работают и без связи.
+ * часы), подключение, push, язык, обновление приложения, выход. Язык, обновление и выход работают и без связи.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,6 +51,7 @@ fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
                 if (s.error != null) OutlinedButton(onClick = s.refresh) { Text(stringResource(R.string.conn_retry)) }
                 else if (s.tried > 0 && !s.busy) Text(stringResource(R.string.conn_ok))
             }
+            Block { PushSection(api, prefs, s.data) }
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { askLang = true }) {
                 Text(stringResource(R.string.lang_button))
             }
@@ -58,6 +60,35 @@ fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
         }
     }
     if (askLang) LanguageDialog { askLang = false }
+}
+
+/** «🔔 Push-уведомления»: выбор действует на телефоне сразу, бот узнаёт о нём при первой связи. */
+@Composable
+private fun PushSection(api: Api, prefs: Prefs, me: Me?) {
+    val ctx = LocalContext.current
+    PushCard(
+        unavailable = if (Push.built) null else stringResource(R.string.push_off_build),
+        trouble = if (me != null && me.push != true) stringResource(R.string.push_off_server) else null,
+        wanted = prefs.pushOn,
+        onWanted = { prefs.pushOn = it },
+        kinds = Push.kinds.map { PushKind(it.id, "${it.icon} ${stringResource(it.title)}", alarm = it.id == Push.RATE) },
+        off = prefs.kindsOff,
+        onOff = { prefs.kindsOff = it },
+        sync = {
+            try {
+                if (Push.sync(ctx)) null else ctx.getString(R.string.push_off_server)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: ApiError.Network) {
+                ctx.getString(R.string.push_no_link)
+            } catch (e: ApiError) {
+                if (e is ApiError.Server && e.code == 404) ctx.getString(R.string.push_off_server) else errText(ctx, e)
+            } catch (_: Exception) {        // Firebase не выдал адрес: нет сервисов Google или связи с ними
+                ctx.getString(R.string.push_no_google)
+            }
+        },
+        probe = api::pushTest,
+    )
 }
 
 /** «🚪 Выход»: закрыть приложение или отключить телефон от бота. */

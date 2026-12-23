@@ -38,6 +38,7 @@ from .keyboards import alert_message_menu
 from .messages import split_message
 from .monitoring import AdminNotifier, Health, check_sources, is_transient
 from .nbu_next import nbu_next_block
+from .push import DIGEST, RATE, Msg
 from .services.models import CurrencyRate
 from .services.provider import DataProvider
 from .services.sources import Source, bank_title
@@ -260,7 +261,9 @@ async def send_daily(
                 with use_lang(user.lang):
                     texts[key] = await build_digest(provider, now, s, list(key[0]), list(key[1]))
             # Сводка со всеми банками и валютами длиннее лимита Telegram: шлем несколькими сообщениями
-            plan += [(user, i == 0, user.chat_id, part) for i, part in enumerate(split_message(texts[key]))]
+            # В приложение уходит одно уведомление с началом сводки, а не по одному на каждую часть
+            plan += [(user, i == 0, user.chat_id, part if i else Msg(part, DIGEST))
+                     for i, part in enumerate(split_message(texts[key]))]
     blocked: list[int] = []
     retry: dict[int, date | None] = {}  # user_id -> прежнее last_daily_sent
     failed_chats: set[int] = set()
@@ -328,7 +331,9 @@ async def check_alerts(
                 continue
             if sent:
                 await asyncio.sleep(SEND_INTERVAL)
-            result = await _safe_send(send, alert.user.chat_id, text, kb)
+            # key: новое уведомление о том же сигнале заменяет на телефоне прежнее; src и ccy: что открыть
+            msg = Msg(text, RATE, key=f"alert{alert.id}", src=alert.kind, ccy=alert.ccy)
+            result = await _safe_send(send, alert.user.chat_id, msg, kb)
             if result == BLOCKED:
                 blocked.append(alert.user.chat_id)
             elif result == RETRY:

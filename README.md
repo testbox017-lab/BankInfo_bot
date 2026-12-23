@@ -126,6 +126,7 @@ python -m bot
 | `CACHE_TTL` | | `300` | Сколько секунд держать ответы API в кэше |
 | `ALERT_CHECK_MINUTES` | | `10` | Как часто (в минутах) проверять пороги уведомлений |
 | `API_PORT`, `API_FUNNEL_URL` | | пусто | API для Android-приложения: порт на `127.0.0.1` и публичный адрес Tailscale Funnel. Без любой из них API выключен (см. «Android-приложение») |
+| `FCM_KEY_FILE` | | `run/fcm-key.json` | Ключ сервисного аккаунта Firebase для push в приложение. Файла нет: push выключен |
 | `APP_PUBLIC` | | пусто | `1` = подключать телефон может любой пользователь бота, иначе только админы и `ALLOWED_USERS` |
 
 ## 🔑 Запросы доступа
@@ -159,6 +160,7 @@ bot/
 ├── history.py       # история курсов для графиков
 ├── api.py           # HTTP API для Android-приложения
 ├── app_link.py      # подключение телефонов: токены, QR-код
+├── push.py          # push в приложение через Firebase
 ├── converter.py     # расчёт конвертации
 ├── notifications.py # ежедневная сводка и уведомления о скачках
 ├── middlewares.py   # белый список пользователей
@@ -184,13 +186,29 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 
 ## 📱 Android-приложение
 
-Приложение «Курсы банков» для Android 13 и новее: курсы банков, НБУ, металлов и криптовалют, сравнение банков с пересчётом суммы, графики, а также пороги уведомлений, ежедневная сводка и тихие часы (те же, что в боте: сами сообщения приходят в Telegram). На русском и украинском. Без связи показывает последние загруженные данные.
+Приложение «Курсы банков» для Android 13 и новее: курсы банков, НБУ, металлов и криптовалют, сравнение банков с пересчётом суммы, графики, а также пороги уведомлений, ежедневная сводка и тихие часы (те же, что в боте). Сообщения бота приходят и в Telegram, и push-уведомлениями на телефон, история последних 300 хранится в приложении. На русском и украинском. Без связи показывает последние загруженные данные.
 
 **Установить:** скачать APK из [последнего выпуска](https://github.com/testbox017-lab/BankInfo_bot/releases/latest) на телефон и открыть. Дальше приложение само сообщает о новых версиях («⚙️ Ещё» → «🔄 Проверить обновления»).
 
 **Подключить:** отправить боту в личном чате `/app add Мой телефон` и отсканировать QR-код в приложении (или вставить ссылку из того же сообщения).
 
 Код лежит в `android/` (Kotlin, Jetpack Compose). Сборка: `gradle -p android assembleDebug lintDebug testDebugUnitTest`. На PR её делает `.github/workflows/android.yml`, после мержа в `main` он же подписывает APK и создаёт выпуск `app-vX.Y.Z`. Последняя цифра растёт сама, `X.Y` задаёт `android/version.txt`. Нужны секреты репозитория `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`: без них выпуск пропускается. Файл ключа храните сами: APK с другой подписью поверх не поставится.
+
+### Push-уведомления
+
+Бот шлёт их через Firebase Cloud Messaging, бесплатного тарифа Spark достаточно. Нужны две вещи:
+
+1. **Приложению:** секрет репозитория `GOOGLE_SERVICES_JSON`, содержимое `google-services.json` для пакета `ua.bankinfo.app`. Без него приложение собирается без push.
+2. **Боту:** ключ сервисного аккаунта (консоль Firebase → настройки проекта → «Сервисные аккаунты») в файле `run/fcm-key.json` рядом с `docker-compose.yml`. Читать его должен только бот:
+
+   ```bash
+   chown 1000:1000 run/fcm-key.json && chmod 600 run/fcm-key.json
+   docker compose restart bot
+   ```
+
+   В логе появится «Push включён, проект Firebase …». Другой путь к файлу внутри контейнера задаёт `FCM_KEY_FILE`. Файл секретный: в git он не попадает (`run/` в `.gitignore`).
+
+Проверить на телефоне: «⚙️ Ещё» → «🧪 Проверить push». Телефоны, на которые идут push, в `/app list` отмечены 🔔.
 
 ### API для приложения
 
@@ -206,7 +224,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
    API_FUNNEL_URL=https://<сервер>.<tailnet>.ts.net/bank
    COMPOSE_FILE=docker-compose.yml:docker-compose.api.yml
    ```
-3. `docker compose up -d`, затем `curl http://127.0.0.1:8085/api/v1/health` должен ответить `{"ok": true, "api": 2}`.
+3. `docker compose up -d`, затем `curl http://127.0.0.1:8085/api/v1/health` должен ответить `{"ok": true, "api": 3}`.
 4. Опубликовать только API, на своём пути: `tailscale funnel --bg --https=443 --set-path=/bank/api/v1 http://127.0.0.1:8085/api/v1`.
 
 Подключить телефон: `/app add` в личном чате с ботом. Код одноразовый, действует 10 минут; в базе лежит только хеш токена. `/app list` показывает телефоны, `/app revoke имя` отключает.

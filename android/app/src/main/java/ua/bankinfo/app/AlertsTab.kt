@@ -32,9 +32,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 
-/** «🔔 Сигналы»: уведомления о курсе, те же, что в боте. Сами сообщения приходят в Telegram. */
+/** «🔔 Сигналы»: уведомления о курсе, те же, что в боте, и история всех сообщений, пришедших на телефон. */
 @Composable
-fun AlertsTab(api: Api, catalog: Catalog) {
+fun AlertsTab(api: Api, catalog: Catalog?, history: Boolean, onHistory: (Boolean) -> Unit, onOpen: (Note) -> Unit, waiting: @Composable () -> Unit) {
+    Column {
+        Chips(listOf(false to stringResource(R.string.alerts_mine), true to stringResource(R.string.history_title)), history, onSelect = onHistory)
+        when {
+            history -> HistoryList(onOpen)
+            catalog == null -> waiting()
+            else -> MyAlerts(api, catalog)
+        }
+    }
+}
+
+@Composable
+private fun MyAlerts(api: Api, catalog: Catalog) {
     val edit = rememberSettings(api)
     var adding by rememberSaveable { mutableStateOf(false) }
     var remove by remember { mutableStateOf<AlertItem?>(null) }

@@ -127,3 +127,5 @@ class AppDevice(Base):
     code_until: Mapped[datetime | None] = mapped_column(DateTime)
     code_chat: Mapped[int | None] = mapped_column(BigInteger)
     code_msg: Mapped[int | None] = mapped_column(BigInteger)
+    # Адрес телефона в Firebase; None = push на него не слать
+    fcm_token: Mapped[str | None] = mapped_column(Text)

@@ -7,10 +7,10 @@ name: android
 
 on:
   pull_request:
-    paths: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh"]
+    paths: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh", ".github/scripts/fcm-args.sh"]
   push:
     branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh"]
+    paths: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh", ".github/scripts/fcm-args.sh"]
     tags: ["app-v*"]
   workflow_dispatch:
 
@@ -36,8 +36,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Настройки Firebase (push)
+        env:
+          GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: bash .github/scripts/fcm-args.sh
       - name: Debug-APK, lint, тесты
-        run: gradle -p android assembleDebug lintDebug testDebugUnitTest --stacktrace
+        run: gradle -p android assembleDebug lintDebug testDebugUnitTest $FCM_ARGS --stacktrace
       - uses: actions/upload-artifact@v5
         with:
           name: bankinfo-debug
@@ -80,6 +84,11 @@ jobs:
         if: steps.keys.outputs.ok == '1'
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Настройки Firebase (push)
+        if: steps.keys.outputs.ok == '1'
+        env:
+          GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: bash .github/scripts/fcm-args.sh
       - name: Подписанный APK
         if: steps.keys.outputs.ok == '1'
         env:
@@ -92,7 +101,7 @@ jobs:
           export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
           echo "$KS" | base64 -d > "$ANDROID_KEYSTORE_FILE"
-          gradle -p android assembleRelease "-PappVersion=$V" --stacktrace
+          gradle -p android assembleRelease "-PappVersion=$V" $FCM_ARGS --stacktrace
           mkdir out
           # «Что нового» для карточки обновления: коммиты приложения после прошлого выпуска
           last=$(git tag -l 'app-v[0-9]*' --sort=-v:refname | grep -vxF "app-v$V" | head -1 || true)

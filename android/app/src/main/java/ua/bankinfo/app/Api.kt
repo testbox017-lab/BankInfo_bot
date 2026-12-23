@@ -155,6 +155,23 @@ class Api(
     suspend fun alertValue(t: AlertTarget): BigDecimal =
         BigDecimal(json("/api/v1/alerts/value?kind=${t.kind}&ccy=${t.ccy}&side=${t.side}", timeout = 40).getString("value"))
 
+    /** Адрес телефона в Firebase; null: push на него не слать. false: на сервере push не настроен. */
+    suspend fun setFcm(token: String?): Boolean =
+        json("/api/v1/fcm", JSONObject().put("token", token ?: JSONObject.NULL)).optBoolean("push")
+
+    /** Пробный push с меткой id только на этот телефон. Код ответа, 0: нет связи. */
+    suspend fun pushTest(id: String, delaySec: Int): Int = try {
+        json("/api/v1/push/test?lang=$lang", JSONObject().put("id", id).put("delay", delaySec), timeout = 40)
+        200
+    } catch (e: ApiError) {
+        when (e) {
+            is ApiError.Network -> 0
+            is ApiError.Busy -> 429
+            is ApiError.Server -> e.code
+            else -> 400
+        }
+    }
+
     companion object {
         private val TOKEN_ERRORS = setOf("unauthorized", "link_required")
 

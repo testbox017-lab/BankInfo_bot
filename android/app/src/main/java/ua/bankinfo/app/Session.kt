@@ -35,6 +35,7 @@ object Session {
     @Synchronized
     fun link(context: Context, url: String, token: String) {
         Offline.wipe(context.filesDir)
+        History.of(context.filesDir).clear()        // могли подключить к другому пользователю
         Prefs(context).link(url, token)
         changed()
     }
@@ -46,6 +47,7 @@ object Session {
         if (prefs.token != token || token.isBlank()) return
         prefs.unlink(LOST_TOKEN)
         Offline.wipe(context.filesDir)
+        Push.disconnected(context)
         changed()
     }
 
@@ -57,6 +59,8 @@ object Session {
         val old = Api(prefs.url, prefs.token)
         prefs.unlink("")
         Offline.wipe(app.filesDir)
+        History.of(app.filesDir).clear()
+        Push.disconnected(app)      // после unlink: иначе служба успела бы отправить боту новый адрес
         changed()
         scope.launch {
             val told = try {
