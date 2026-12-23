@@ -38,7 +38,7 @@ class App : Application() {
 
 /**
  * Push от бота (Firebase, только data; bot/push.py). У каждого вида сообщений свой канал: звук и важность
- * настраиваются в Android. Каждое сообщение попадает в историю, даже если его вид выключен в «Ещё».
+ * настраиваются в Android, и своя группа в шторке (NoteGroup). Каждое сообщение попадает в историю, даже если его вид выключен в «Ещё».
  * В фоне приложение ничего не опрашивает, только принимает push.
  */
 object Push {
@@ -177,7 +177,11 @@ object Push {
         }
         val key = data["key"].orEmpty().ifBlank { "n${note.id}" }
         if (!inOrder(context, key, note.id)) return
-        if (!prefs.pushOn || (note.kind in prefs.kindsOff && !test)) return
+        if (!prefs.pushOn) return
+        if (note.kind in prefs.kindsOff && !test) {
+            NoteGroup.cancel(context, key, 0)       // новое скрыто, а прежнее с этим ключом уже устарело
+            return
+        }
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -192,11 +196,18 @@ object Push {
             .setStyle(NotificationCompat.BigTextStyle().bigText(note.body))
             .setContentIntent(open)
             .setAutoCancel(true)
+            .setGroup(note.kind)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setSilent(data["silent"] == "1")
             .setWhen(note.ts)
             .setShowWhen(true)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(key, 0, n)
+        val all = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val kind = kinds.first { it.id == note.kind }
+        NoteGroup.show(context, key, 0, n, R.drawable.ic_notify, "${kind.icon} ${context.getString(kind.title)}", all)
     }
 }
 
