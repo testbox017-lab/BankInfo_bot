@@ -1,7 +1,9 @@
 package ua.bankinfo.app
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -14,6 +16,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,8 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -41,15 +47,20 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.journeyapps.barcodescanner.ScanContract
@@ -61,10 +72,14 @@ class MainActivity : ComponentActivity() {
     /** Ссылка bankinfo://link?…, по которой открыли приложение (нажатие в Telegram). */
     private val linkText = mutableStateOf<String?>(null)
 
-    /** Ссылку обрабатываем один раз: из списка недавних приложений Android приносит тот же intent снова. */
+    /** Нажатое уведомление: что открыть и какой текст показать сверху. */
+    private val note = mutableStateOf<Note?>(null)
+
+    /** Ссылку и уведомление обрабатываем один раз: из списка недавних приложений Android приносит тот же intent снова. */
     private fun take(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         intent.data?.takeIf { it.scheme == "bankinfo" && it.host == "link" }?.let { linkText.value = it.toString() }
+        noteFrom(intent)?.let { note.value = it }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,6 +99,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) take(intent)
+        Push.channels(this)
         val prefs = Prefs(this)
         setContent {
             val ctx = LocalContext.current
@@ -94,7 +110,7 @@ class MainActivity : ComponentActivity() {
                     if (remember(change) { prefs.linked }) {
                         // новое подключение: все экраны с нуля
                         key(remember(change) { prefs.token }) {
-                            MainScreen(remember { Session.api(ctx) }, prefs) { Session.logout(ctx) }
+                            MainScreen(remember { Session.api(ctx) }, prefs, note) { Session.logout(ctx) }
                         }
                         if (linkText.value != null) AskRelink(
                             onYes = { Session.logout(ctx) },    // ссылка остаётся: её заберёт экран подключения
@@ -225,8 +241,11 @@ private enum class Tab(val icon: String, val label: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(api: Api, prefs: Prefs, onLogout: () -> Unit) {
+fun MainScreen(api: Api, prefs: Prefs, tapped: MutableState<Note?>, onLogout: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.Rates) }
+    var history by rememberSaveable { mutableStateOf(false) }       // «Сигналы» открыты на истории
+    var opened by remember { mutableStateOf<Note?>(null) }          // текст нажатого уведомления над экраном
+    var opens by rememberSaveable { mutableIntStateOf(0) }          // открыли по уведомлению: выбор на экранах заново из Prefs
     var askExit by remember { mutableStateOf(false) }
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -237,6 +256,23 @@ fun MainScreen(api: Api, prefs: Prefs, onLogout: () -> Unit) {
         val job = scope.launch { AppUpdate.daily(app)?.let { newVersion = it } }
         onPauseOrDispose { job.cancel() }
     }
+    /** Сигнал ведёт к своему курсу, остальное в историю, где текст целиком. */
+    fun open(n: Note) {
+        val place = placeOf(n)
+        place.choices.forEach { (name, value) -> prefs.choose(name, value) }
+        tab = when (place.screen) {
+            Screen.Rates -> Tab.Rates
+            Screen.Compare -> Tab.Compare
+            Screen.History -> Tab.Alerts
+        }
+        if (place.screen == Screen.History) history = true
+        opened = n.takeIf { place.screen != Screen.History }
+        opens++
+    }
+    LaunchedEffect(tapped.value) {
+        tapped.value?.let { tapped.value = null; open(it) }
+    }
+    AskPush(prefs)
     if (askExit) ExitDialog(onClose = { askExit = false }, onLogout = { askExit = false; onLogout() })
 
     // Справочник банков нужен трём вкладкам; любимый банк из бота задаёт первый экран
@@ -264,19 +300,52 @@ fun MainScreen(api: Api, prefs: Prefs, onLogout: () -> Unit) {
             newVersion?.let { v ->
                 UpdateBanner(v, onOpen = { newVersion = null; tab = Tab.More }, onClose = { newVersion = null })
             }
+            opened?.let { OpenedNote(it) { opened = null } }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                screens.SaveableStateProvider(tab) {
+                screens.SaveableStateProvider("$tab/$opens") {
                     val d = catalog.data
                     when {
                         tab == Tab.More -> MoreTab(api, prefs) { askExit = true }
+                        tab == Tab.Alerts -> AlertsTab(api, d?.first, history, { history = it }, ::open) { Loader(catalog) { } }
                         d == null -> Loader(catalog) { }
                         tab == Tab.Rates -> RatesTab(api, prefs, d.first, d.second.favourite)
-                        tab == Tab.Alerts -> AlertsTab(api, d.first)
                         tab == Tab.Compare -> CompareTab(api, prefs, d.first)
                         else -> ChartsTab(api, prefs, d.first)
                     }
                 }
             }
+        }
+    }
+}
+
+/** Разрешение на уведомления спрашиваем один раз, сразу после подключения; потом только по кнопке в «Ещё».
+ *  Заодно бот узнаёт адрес телефона: он мог смениться, пока не было связи. */
+@Composable
+private fun AskPush(prefs: Prefs) {
+    val ctx = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (!Push.built) return@LaunchedEffect
+        Push.syncLater(ctx)
+        val granted = ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (prefs.pushOn && !granted && !prefs.pushAsked) {
+            prefs.pushAsked = true
+            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
+/** Текст уведомления, по которому открыли экран. */
+@Composable
+private fun OpenedNote(n: Note, onClose: () -> Unit) = Card(
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+) {
+    Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(n.text, Modifier.weight(1f), maxLines = 6, overflow = TextOverflow.Ellipsis)
+        val desc = stringResource(R.string.close)
+        TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = desc }) {
+            Text("✕", color = LocalContentColor.current)
         }
     }
 }

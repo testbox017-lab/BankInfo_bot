@@ -16,6 +16,7 @@ class Config:
     rate_limit_per_min: int = 30
     notify_new_users: bool = True
     app: AppConfig = field(default_factory=AppConfig)
+    fcm_key_file: str = "run/fcm-key.json"
 
 
 def load_config() -> Config:
@@ -41,6 +42,7 @@ def load_config() -> Config:
         rate_limit_per_min=_int("RATE_LIMIT_PER_MIN", 30, minimum=0),
         notify_new_users=os.getenv("NOTIFY_NEW_USERS", "1").strip() != "0",
         app=_app(),
+        fcm_key_file=os.getenv("FCM_KEY_FILE", "").strip() or "run/fcm-key.json",
     )
 
 

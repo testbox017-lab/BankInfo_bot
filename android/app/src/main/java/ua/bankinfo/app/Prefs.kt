@@ -26,6 +26,19 @@ class Prefs(context: Context) {
     fun choice(name: String, default: String): String = sp.getString("ui_$name", null) ?: default
     fun choose(name: String, value: String) = sp.edit().putString("ui_$name", value).apply()
 
+    /** Push на этот телефон: выключенные виды остаются в истории, но не показываются. */
+    var pushOn: Boolean
+        get() = sp.getBoolean("push_on", true)
+        set(v) = sp.edit().putBoolean("push_on", v).apply()
+    var kindsOff: Set<String>
+        get() = sp.getStringSet("push_kinds_off", null)?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("push_kinds_off", v).apply()
+
+    /** Разрешение на уведомления уже спрашивали сами: дальше только по кнопке в «Ещё». */
+    var pushAsked: Boolean
+        get() = sp.getBoolean("push_asked", false)
+        set(v) = sp.edit().putBoolean("push_asked", v).apply()
+
     fun link(url: String, token: String) =
         sp.edit().putString("url", url).putString("token", token).remove("device").remove("lost").apply()
 

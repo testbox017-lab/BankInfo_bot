@@ -10,6 +10,10 @@ val appVersionCode: Int = appVersion.split(".").map { it.toIntOrNull() ?: 0 }
     .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
     .coerceAtLeast(1)
 
+// Push (Firebase): значения из google-services.json, CI передаёт их -PfcmAppId=… (.github/scripts/fcm-args.sh).
+// Без них приложение собирается и работает, только без push.
+fun prop(name: String): String = (findProperty(name) as String?)?.trim() ?: ""
+
 android {
     namespace = "ua.bankinfo.app"
     compileSdk = 37      // okhttp 5.5 требует компиляцию под API 37; targetSdk остаётся 36
@@ -23,6 +27,10 @@ android {
         // Сборка одна, через Tailscale Funnel. Поле нужно AppUpdate.kt: он общий с приложениями других ботов,
         // где FUNNEL=true означает отдельный канал выпусков funnel-latest. Здесь выпуски обычные, app-v*.
         buildConfigField("boolean", "FUNNEL", "false")
+        buildConfigField("String", "FCM_APP_ID", "\"${prop("fcmAppId")}\"")
+        buildConfigField("String", "FCM_API_KEY", "\"${prop("fcmApiKey")}\"")
+        buildConfigField("String", "FCM_PROJECT_ID", "\"${prop("fcmProjectId")}\"")
+        buildConfigField("String", "FCM_SENDER_ID", "\"${prop("fcmSenderId")}\"")
     }
 
     // Ключ подписи из секретов GitHub (workflow кладёт файл и пароли в переменные окружения).
@@ -80,6 +88,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.4.1")   // та же версия, что у zxing-embedded: QR с картинки (QrImage)
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")

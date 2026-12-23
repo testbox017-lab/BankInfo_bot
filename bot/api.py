@@ -32,18 +32,21 @@ from .formatting import CRYPTO_TTL, CURRENCY_NAMES, FLAGS, STALE_AFTER, best_of,
 from .history import ChartData, Series
 from .i18n import LANGS, _, get_lang, normalize, use_lang
 from .keyboards import CCY_RE, COMPARE_CCYS, MULTI_CHARTS
+from .push import GONE, OK, Pusher
 from .services.models import CurrencyRate
 from .services.provider import DataProvider
 from .services.sources import BANKS, Source, bank_sources, bank_title, kind_sources
 
 log = logging.getLogger(__name__)
 
-API_VERSION = 2  # 2: настройки и уведомления
+API_VERSION = 3  # 2: настройки и уведомления, 3: push
 SEEN_EVERY = timedelta(minutes=1)  # last_seen телефона пишем не чаще
 RATE_LIMIT, RATE_WINDOW = 120, 60.0  # запросов с одного IP
 FAIL_LIMIT, FAIL_WINDOW = 20, 600.0  # неверных токенов с одного IP
 LINK_REPEAT = 60.0  # повтор обмена с того же IP отдаёт тот же токен: ответ мог не дойти до телефона
 TRACK_MAX = 5000  # сколько IP помнить: защита памяти
+PROBE_EVERY = 5.0  # секунд между проверками push с одного телефона
+PROBE_DELAY_MAX = 60  # отложенная проверка: успеть заблокировать телефон
 MAX_POINTS = 400  # точек в одной линии графика
 
 
@@ -57,6 +60,7 @@ class Device:
     fav_source: str | None
     code_chat: int | None
     code_msg: int | None
+    fcm_token: str | None = None
 
 
 class Window:
@@ -90,11 +94,13 @@ class Deps:
     # Телефон подключился или вышел: убрать QR из чата и написать пользователю. Ответ телефону этого не ждёт
     on_linked: Callable[[Device], Awaitable[None]] | None = None
     on_logout: Callable[[Device], Awaitable[None]] | None = None
+    pusher: Pusher | None = None  # None: push на сервере не настроен
     version: Callable[[], str | None] = lambda: None
     clock: Callable[[], float] = time.monotonic
     hits: Window = field(default_factory=lambda: Window(RATE_LIMIT, RATE_WINDOW))
     fails: Window = field(default_factory=lambda: Window(FAIL_LIMIT, FAIL_WINDOW))
     relinked: dict[str, tuple[str, str, float]] = field(default_factory=dict)  # хеш кода -> (токен, IP, когда)
+    probes: dict[int, float] = field(default_factory=dict)  # телефон -> когда проверяли push
     link_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     background: set[asyncio.Task] = field(default_factory=set)
 
@@ -204,7 +210,8 @@ async def _find(deps: Deps, hashed: str) -> Device | None:
             return None
         user = await repo.get_user(s, row.user_id)
         dev = Device(row.id, row.user_id, row.name, row.linked, user.lang if user else None,
-                     user.fav_source if user else None, row.code_chat, row.code_msg)
+                     user.fav_source if user else None, row.code_chat, row.code_msg,
+                     row.fcm_token)
         if row.last_seen is None or now - row.last_seen >= SEEN_EVERY:
             await app_repo.seen(s, row.id, now)
         return dev
@@ -227,7 +234,7 @@ async def h_me(request: web.Request) -> web.Response:
     deps, dev = request.app[DEPS], request["device"]
     return web.json_response({
         "api": API_VERSION, "version": deps.version(), "device": dev.name, "lang": normalize(dev.lang),
-        "favourite": dev.fav_source or Source.PRIVAT_CASH.value,
+        "favourite": dev.fav_source or Source.PRIVAT_CASH.value, "push": deps.pusher is not None,
     })
 
 
@@ -509,6 +516,37 @@ async def h_alert_delete(request: web.Request) -> web.Response:
     return await _settings(request)
 
 
+# --- Push ---
+
+async def h_fcm(request: web.Request) -> web.Response:
+    """Телефон сообщает свой адрес в Firebase; null: push выключили в приложении."""
+    deps, token = request.app[DEPS], (await _body(request)).get("token")
+    if token is not None and (not isinstance(token, str) or not 20 <= len(token) <= 4096):
+        raise BadRequest("bad_token")
+    async with deps.sessionmaker() as s:
+        await app_repo.set_fcm(s, request["device"].id, token)
+    return web.json_response({"push": deps.pusher is not None})
+
+
+async def h_push_test(request: web.Request) -> web.Response:
+    """«Проверить push»: пробное уведомление только на этот телефон, в Telegram ничего не пишем.
+    id: метка, по ней телефон считает, за сколько push дошёл; delay: через сколько секунд отправить."""
+    deps, dev, body = request.app[DEPS], request["device"], await _body(request)
+    probe, delay = body.get("id"), body.get("delay", 0)
+    if not isinstance(probe, str) or not 1 <= len(probe) <= 64 or type(delay) is not int or not 0 <= delay <= PROBE_DELAY_MAX:
+        raise BadRequest("bad_probe")
+    if deps.pusher is None or not dev.fcm_token:
+        return _err(409, "no_push")
+    now = deps.clock()
+    if now - deps.probes.get(dev.id, now - PROBE_EVERY) < PROBE_EVERY:
+        return _err(429, "too_many_requests")
+    deps.probes[dev.id] = now
+    result = await deps.pusher.probe(dev.id, dev.fcm_token, get_lang(), probe, delay)
+    if result == GONE:
+        return _err(409, "no_push")
+    return web.json_response({"ok": True}) if result == OK else _err(502, "push_failed")
+
+
 def make_app(deps: Deps) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=16 * 1024)
     app[DEPS] = deps
@@ -521,6 +559,7 @@ def make_app(deps: Deps) -> web.Application:
         web.get("/api/v1/settings", h_settings), web.post("/api/v1/settings", h_settings_save),
         web.get("/api/v1/alerts/value", h_alert_value), web.post("/api/v1/alerts", h_alert_add),
         web.post("/api/v1/alerts/delete", h_alert_delete),
+        web.post("/api/v1/fcm", h_fcm), web.post("/api/v1/push/test", h_push_test),
     ])
     return app
 

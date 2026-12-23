@@ -7,7 +7,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand, BotCommandScopeChat, InlineKeyboardMarkup
 
-from . import api
+from . import api, push
 from .access import AccessControl
 from .app import build_dispatcher
 from .config import load_config
@@ -91,13 +91,20 @@ async def main() -> None:
     access = AccessControl(config.allowed_users, config.admin_ids, config.public)
     await access.load(sessionmaker)
 
+    pusher = push.load(config.fcm_key_file, sessionmaker, lambda uid: config.app.allowed(access, uid)) \
+        if config.app.enabled else None
+
     async def send(chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
         await bot.send_message(chat_id, text, reply_markup=reply_markup)
+        if pusher:
+            pusher.publish(chat_id, text)
 
     notifier = AdminNotifier(access.admins, send)
     health = Health(hc_url=os.getenv("HC_URL", "").strip())
     dp = build_dispatcher(provider, sessionmaker, access, notifier, health, config.rate_limit_per_min,
                           config.notify_new_users, config.app)
+
+    dp["pusher"] = pusher
 
     await set_commands(bot, access.admins)
     try:
@@ -118,6 +125,7 @@ async def main() -> None:
         try:
             api_runner = await api.start(api.Deps(
                 sessionmaker, provider, access, config.app, on_linked=notices.linked, on_logout=notices.logout,
+                pusher=pusher,
                 version=lambda: read_run("version")))
         except OSError:
             # Сам бот важнее приложения: без API он работает как обычно
@@ -134,6 +142,8 @@ async def main() -> None:
             task.cancel()
         if api_runner:
             await api_runner.cleanup()
+        if pusher:
+            await pusher.close()
         await provider.close()
         await bot.session.close()
         await engine.dispose()

@@ -97,7 +97,9 @@ def _list_text(devices: list[AppDevice]) -> str:
             state = _("был на связи {when}").format(when=f"{seen:%d.%m.%Y %H:%M}")
         else:
             state = _("подключён")
-        lines.append(f"• <b>{escape(d.name)}</b>: {state}")
+        lines.append(f"• <b>{escape(d.name)}</b>: {state}" + (" 🔔" if d.fcm_token else ""))
+    if any(d.fcm_token for d in devices):
+        lines += ["", _("🔔 на телефон приходят push-уведомления")]
     lines += ["", _("Отключить: <code>/app revoke имя</code>")]
     return "\n".join(lines)
 

@@ -19,8 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
-private const val METALS = "metals"
-private const val CRYPTO = "crypto"
+const val METALS = "metals"
+const val CRYPTO = "crypto"
 
 /** «🏦 Курсы»: банк и вид курса сверху, под ними все валюты банка, металлы НБУ или криптовалюты. */
 @Composable

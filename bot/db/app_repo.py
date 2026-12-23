@@ -1,10 +1,11 @@
 """Телефоны с приложением (таблица app_devices). Все времена в UTC без часового пояса."""
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import AppDevice
+from .models import AppDevice, User
 
 
 async def list_devices(s: AsyncSession, user_id: int) -> list[AppDevice]:
@@ -56,6 +57,40 @@ async def revoke(s: AsyncSession, user_id: int, name: str) -> AppDevice | None:
         await s.delete(dev)
         await s.commit()
     return dev
+
+
+async def set_fcm(s: AsyncSession, device_id: int, token: str | None) -> None:
+    """Адрес телефона в Firebase. Тот же телефон могли подключить под другим именем: старая запись его теряет,
+    иначе каждое уведомление пришло бы дважды."""
+    if token is not None:
+        await s.execute(update(AppDevice).where(AppDevice.fcm_token == token, AppDevice.id != device_id)
+                        .values(fcm_token=None))
+    await s.execute(update(AppDevice).where(AppDevice.id == device_id).values(fcm_token=token))
+    await s.commit()
+
+
+async def forget_fcm(s: AsyncSession, device_id: int, token: str) -> None:
+    """Firebase больше не знает этот адрес. Новый, если телефон успел его прислать, не трогаем."""
+    await s.execute(update(AppDevice).where(AppDevice.id == device_id, AppDevice.fcm_token == token)
+                    .values(fcm_token=None))
+    await s.commit()
+
+
+@dataclass(frozen=True)
+class PushTarget:
+    device_id: int
+    user_id: int
+    token: str
+    quiet_from: int | None
+    quiet_to: int | None
+
+
+async def push_targets(s: AsyncSession, chat_id: int) -> list[PushTarget]:
+    rows = await s.execute(
+        select(AppDevice, User.quiet_from, User.quiet_to)
+        .join(User, User.id == AppDevice.user_id)
+        .where(User.chat_id == chat_id, AppDevice.linked, AppDevice.fcm_token.is_not(None)))
+    return [PushTarget(d.id, d.user_id, d.fcm_token, start, end) for d, start, end in rows if d.fcm_token]
 
 
 async def expired_codes(s: AsyncSession, now: datetime) -> list[AppDevice]:

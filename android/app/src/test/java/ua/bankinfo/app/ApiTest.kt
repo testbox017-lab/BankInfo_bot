@@ -63,6 +63,20 @@ class ApiTest {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun pushAddressAndCheck() = runBlocking {
+        answer(200, """{"push":true}""")
+        assertTrue(api().setFcm("ADDRESS"))
+        assertEquals("""{"token":"ADDRESS"}""", server.takeRequest().body!!.utf8())
+        answer(200, """{"push":false}""")
+        assertEquals(false, api().setFcm(null))
+        assertEquals("""{"token":null}""", server.takeRequest().body!!.utf8())
+        answer(200, """{"ok":true}""")
+        answer(409, """{"error":"no_push"}""")
+        answer(429, """{"error":"too_many_requests"}""")
+        drop()
+        assertEquals(listOf(200, 409, 429, 0), List(4) { api().pushTest("id", 0) })
+    }
+
     @Test fun onlyBotCanRejectToken() {
         answer(401, "<html>Увійдіть у Wi-Fi</html>")
         assertTrue(errorOf { api().me() } is ApiError.Server)
