@@ -1,0 +1,55 @@
+{
+ "source": {
+  "id": "nbu",
+  "title": "НБУ, официальный",
+  "short": "НБУ",
+  "bank": "nbu",
+  "kind": "official",
+  "reference": false
+ },
+ "updated_at": "2026-12-22T21:30:33+02:00",
+ "stale": false,
+ "rates": [
+  {
+   "ccy": "USD",
+   "name": "доллар США",
+   "flag": "🇺🇸",
+   "base": "UAH",
+   "buy": "42.2249",
+   "sale": "42.2249",
+   "change": "-0.0198"
+  },
+  {
+   "ccy": "EUR",
+   "name": "евро",
+   "flag": "🇪🇺",
+   "base": "UAH",
+   "buy": "49.4291",
+   "sale": "49.4291",
+   "change": "-0.0232"
+  }
+ ],
+ "next": {
+  "date": "2026-12-23",
+  "rates": [
+   {
+    "ccy": "USD",
+    "name": "доллар США",
+    "flag": "🇺🇸",
+    "base": "UAH",
+    "buy": "42.2137",
+    "sale": "42.2137",
+    "change": "-0.0112"
+   },
+   {
+    "ccy": "EUR",
+    "name": "евро",
+    "flag": "🇪🇺",
+    "base": "UAH",
+    "buy": "49.4161",
+    "sale": "49.4161",
+    "change": "-0.013"
+   }
+  ]
+ }
+}

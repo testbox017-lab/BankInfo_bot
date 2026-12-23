@@ -1,0 +1,34 @@
+{
+ "updated_at": "2026-12-22T21:30:33+02:00",
+ "stale": false,
+ "coins": [
+  {
+   "code": "BTC",
+   "name": "Bitcoin",
+   "usd": "98123.4",
+   "uah": "4121182.8",
+   "change_24h": "1.23"
+  },
+  {
+   "code": "ETH",
+   "name": "Ethereum",
+   "usd": "3410.55",
+   "uah": "143243.1",
+   "change_24h": "-2.4"
+  },
+  {
+   "code": "DOGE",
+   "name": "Dogecoin",
+   "usd": "0.31245",
+   "uah": "13.1229",
+   "change_24h": "0"
+  },
+  {
+   "code": "USDT",
+   "name": "Tether",
+   "usd": "1.0003",
+   "uah": "42.0126",
+   "change_24h": "0.01"
+  }
+ ]
+}

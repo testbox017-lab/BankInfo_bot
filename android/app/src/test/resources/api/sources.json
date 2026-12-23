@@ -1,0 +1,190 @@
+{
+ "banks": [
+  {
+   "id": "privat",
+   "title": "ПриватБанк",
+   "sources": [
+    {
+     "id": "cash",
+     "title": "ПриватБанк, наличный",
+     "short": "Приват нал",
+     "bank": "privat",
+     "kind": "cash",
+     "reference": false
+    },
+    {
+     "id": "cashless",
+     "title": "ПриватБанк, безналичный",
+     "short": "Приват безнал",
+     "bank": "privat",
+     "kind": "card",
+     "reference": false
+    }
+   ]
+  },
+  {
+   "id": "mono",
+   "title": "Монобанк",
+   "sources": [
+    {
+     "id": "mono",
+     "title": "Монобанк",
+     "short": "Моно",
+     "bank": "mono",
+     "kind": "card",
+     "reference": false
+    }
+   ]
+  },
+  {
+   "id": "pumb",
+   "title": "ПУМБ",
+   "sources": [
+    {
+     "id": "pumb_cash",
+     "title": "ПУМБ, наличный",
+     "short": "ПУМБ нал",
+     "bank": "pumb",
+     "kind": "cash",
+     "reference": false
+    },
+    {
+     "id": "pumb_card",
+     "title": "ПУМБ, коммерческий (карты)",
+     "short": "ПУМБ карта",
+     "bank": "pumb",
+     "kind": "card",
+     "reference": false
+    }
+   ]
+  },
+  {
+   "id": "ukrsib",
+   "title": "Укрсиббанк",
+   "sources": [
+    {
+     "id": "ukrsib_cash",
+     "title": "Укрсиббанк, в кассе",
+     "short": "Укрсиб нал",
+     "bank": "ukrsib",
+     "kind": "cash",
+     "reference": false
+    },
+    {
+     "id": "ukrsib_card",
+     "title": "Укрсиббанк, онлайн",
+     "short": "Укрсиб онлайн",
+     "bank": "ukrsib",
+     "kind": "card",
+     "reference": false
+    }
+   ]
+  },
+  {
+   "id": "abank",
+   "title": "А-Банк",
+   "sources": [
+    {
+     "id": "abank_cash",
+     "title": "А-Банк, в отделениях",
+     "short": "А-Банк нал",
+     "bank": "abank",
+     "kind": "cash",
+     "reference": false
+    },
+    {
+     "id": "abank_card",
+     "title": "А-Банк, для карт",
+     "short": "А-Банк карта",
+     "bank": "abank",
+     "kind": "card",
+     "reference": false
+    }
+   ]
+  },
+  {
+   "id": "oschad",
+   "title": "Ощадбанк",
+   "sources": [
+    {
+     "id": "oschad_cash",
+     "title": "Ощадбанк, в отделениях",
+     "short": "Ощад нал",
+     "bank": "oschad",
+     "kind": "cash",
+     "reference": false
+    }
+   ]
+  },
+  {
+   "id": "otp",
+   "title": "ОТП Банк",
+   "sources": [
+    {
+     "id": "otp_card",
+     "title": "ОТП Банк, в приложении",
+     "short": "ОТП",
+     "bank": "otp",
+     "kind": "card",
+     "reference": false
+    }
+   ]
+  },
+  {
+   "id": "obmen",
+   "title": "Обменники",
+   "sources": [
+    {
+     "id": "exchange",
+     "title": "Обменники, средний по Украине",
+     "short": "Обменники",
+     "bank": "obmen",
+     "kind": "cash",
+     "reference": true
+    }
+   ]
+  },
+  {
+   "id": "nbu",
+   "title": "НБУ",
+   "sources": [
+    {
+     "id": "nbu",
+     "title": "НБУ, официальный",
+     "short": "НБУ",
+     "bank": "nbu",
+     "kind": "official",
+     "reference": false
+    }
+   ]
+  }
+ ],
+ "compare": [
+  {
+   "ccy": "USD",
+   "name": "доллар США",
+   "flag": "🇺🇸"
+  },
+  {
+   "ccy": "EUR",
+   "name": "евро",
+   "flag": "🇪🇺"
+  },
+  {
+   "ccy": "PLN",
+   "name": "польский злотый",
+   "flag": "🇵🇱"
+  },
+  {
+   "ccy": "GBP",
+   "name": "британский фунт",
+   "flag": "🇬🇧"
+  }
+ ],
+ "periods": [
+  7,
+  30,
+  90,
+  365
+ ]
+}

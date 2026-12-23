@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Курсы банков</string>
+    <string name="api_lang">ru</string>
+
+    <string name="link_title">Подключение к боту</string>
+    <string name="link_text">В личном чате с ботом @pBankInfo_bot отправьте /app add Мой телефон и в течение 10 минут отсканируйте QR-код, который придёт.\n\nЕсли чат открыт на этом же телефоне, нажмите в сообщении на ссылку (она скопируется) и здесь «📋 Вставить ссылку». Или сделайте снимок экрана и выберите «🖼 QR из фото».</string>
+    <string name="logout_text">Бот отзовёт доступ этого телефона. Вернуться можно по новому QR-коду из /app add.</string>
+    <string name="exit_text">Закрыть приложение или выйти из аккаунта: тогда этот телефон отключится от бота.</string>
+    <string name="err_network">Нет связи с ботом. Есть ли интернет?</string>
+    <string name="err_source">Банк или сервис сейчас не отвечает. Попробуйте чуть позже.</string>
+    <string name="err_url">В ссылке неправильный адрес бота. Нужен адрес https://…</string>
+    <string name="err_data">Бот прислал непонятный ответ. Проверьте, нет ли обновления приложения.</string>
+
+    <string name="tab_rates">Курсы</string>
+    <string name="tab_compare">Выгода</string>
+    <string name="tab_charts">Графики</string>
+    <string name="tab_more">Ещё</string>
+
+    <string name="cash">Наличные</string>
+    <string name="card">Карта</string>
+    <string name="metals">🥇 Металлы</string>
+    <string name="crypto">₿ Крипто</string>
+    <string name="col_ccy">Валюта</string>
+    <string name="col_buy">Покупка</string>
+    <string name="col_sale">Продажа</string>
+    <string name="col_official">Курс НБУ</string>
+    <string name="col_bank">Банк</string>
+    <string name="rates_hint">Покупка: банк покупает валюту у вас. Продажа: банк продаёт её вам. ▲▼ изменение продажи за сутки.</string>
+    <string name="nbu_hint">▲▼ изменение к предыдущему дню.</string>
+    <string name="rates_empty">Банк сейчас не показывает курсов.</string>
+    <string name="data_at">Данные на %1$s</string>
+    <string name="data_stale">⚠️ Источник не отвечает, данные на %1$s</string>
+    <string name="nbu_next">🏛 НБУ на %1$s</string>
+    <string name="metal_gram">%1$s ₴ за грамм</string>
+    <string name="metal_ounce">%1$s ₴ за унцию</string>
+    <string name="metals_hint">Официальный курс НБУ на %1$s.</string>
+    <string name="crypto_hint">▲▼ изменение за 24 часа.</string>
+
+    <string name="best_title">Где выгоднее</string>
+    <string name="best_buy">🛒 Купить %1$s дешевле всего</string>
+    <string name="best_sell">💰 Продать %1$s дороже всего</string>
+    <string name="best_none">Сейчас ни один банк не вернул свежий курс этой валюты.</string>
+    <string name="best_rate">%1$s по %2$s ₴</string>
+    <string name="nbu_line">🏛 НБУ: %1$s ₴</string>
+    <string name="calc_amount">Сумма</string>
+    <string name="calc_pay">заплатите %1$s</string>
+    <string name="calc_get">получите %1$s</string>
+    <string name="calc_give">отдадите %1$s</string>
+    <string name="calc_sell_need">🧮 Под курсом: сколько за эту сумму вы получите (покупка) или заплатите (продажа).</string>
+    <string name="calc_uah_need">🧮 Под курсом: сколько валюты нужно сдать (покупка) или получится купить (продажа) на эту сумму.</string>
+    <string name="compare_hint">✅ лучший курс. Средний курс обменников дан для справки.</string>
+    <string name="row_stale">на %1$s</string>
+
+    <string name="all_cash">Все, наличные</string>
+    <string name="all_card">Все, карта</string>
+    <string name="days">%1$d д</string>
+    <string name="year">год</string>
+    <string name="chart_all_title">Продажа %1$s во всех банках, ₴</string>
+    <string name="chart_one_title">%1$s, ₴</string>
+    <string name="chart_now">Последний курс</string>
+    <string name="chart_tap">Коснитесь графика или ведите по нему, чтобы увидеть курс на тот момент.</string>
+    <string name="chart_legend_tap">Нажмите на банк, чтобы скрыть его линию.</string>
+    <string name="chart_empty">Истории пока мало для графика.</string>
+    <string name="chart_since">Бот записывает этот курс с %1$s.</string>
+    <string name="chart_range">Мин. %1$s · макс. %2$s</string>
+    <string name="chart_desc">График курса %1$s за %2$d дней: от %3$s до %4$s гривен</string>
+
+    <string name="conn_title">📱 Подключение</string>
+    <string name="conn_url">Адрес: %1$s</string>
+    <string name="conn_ok">✅ Связь с ботом есть</string>
+
+    <string name="yes">Да</string>
+    <string name="cancel">Отмена</string>
+    <string name="link_scan">📷 Сканировать QR-код</string>
+    <string name="link_scan_prompt">Наведите камеру на QR-код от бота</string>
+    <string name="link_bad_qr">Это не QR-код от бота.</string>
+    <string name="link_gallery">🖼 QR из фото</string>
+    <string name="link_paste">📋 Вставить ссылку</string>
+    <string name="link_no_qr">На этом изображении не найден QR-код. Сделайте снимок экрана так, чтобы код был виден полностью.</string>
+    <string name="link_clip_empty">В буфере нет ссылки. Нажмите в сообщении бота на ссылку под QR-кодом — она скопируется.</string>
+    <string name="link_checking">Проверяю связь с ботом…</string>
+    <string name="link_expired">Этот код уже не действует: он одноразовый. Отправьте /app add в чате ещё раз.</string>
+    <string name="link_again">Телефон уже подключён. Отключить его и подключить заново по новой ссылке?</string>
+    <string name="logout_offline">Телефон отключён, но бот об этом не узнал: нет связи. Отправьте в чате: /app revoke %1$s</string>
+    <string name="exit">🚪 Выход</string>
+    <string name="exit_title">Выход</string>
+    <string name="exit_close">Закрыть приложение</string>
+    <string name="exit_logout">Выйти из аккаунта</string>
+    <string name="logout_title">Выйти из аккаунта?</string>
+    <string name="logout_yes">Выйти</string>
+    <string name="err_token">Телефон отключён от бота. Подключите его снова: /app add в чате.</string>
+    <string name="err_server">Бот ответил ошибкой %1$d.</string>
+    <string name="err_busy">Слишком много запросов, попробуйте через минуту.</string>
+    <string name="lang_button">🌐 Язык</string>
+    <string name="lang_title">Язык приложения</string>
+    <string name="lang_system">Как в системе</string>
+    <string name="conn_device">Устройство: %1$s</string>
+    <string name="conn_bot">Версия бота: %1$s</string>
+    <string name="conn_retry">🔄 Проверить связь</string>
+    <string name="updated_at">Показаны данные на %1$s</string>
+    <string name="loading">Обновление…</string>
+
+    <!-- раздел «Обновление приложения» (AppUpdate.kt), одинаковый во всех приложениях ботов -->
+    <string name="upd_title">⬆️ Обновление приложения</string>
+    <string name="upd_installed">Установлена версия %1$s</string>
+    <string name="upd_installed_info">%1$s · установлена %2$s</string>
+    <string name="upd_available">Доступна версия %1$s</string>
+    <string name="upd_released">выпущена %1$s</string>
+    <string name="upd_notes">Что нового</string>
+    <string name="upd_checking">Проверяю обновления…</string>
+    <string name="upd_latest">✅ Это последняя версия.</string>
+    <string name="upd_building">⏳ Новая версия ещё собирается на GitHub. Проверьте через 3–5 минут.</string>
+    <string name="upd_ready">✅ Скачано и проверено (SHA-256).</string>
+    <string name="upd_confirm">📦 Подтвердите установку в окне Android. Подключение и настройки сохранятся.</string>
+    <string name="upd_no_network">Нет связи с GitHub. Проверьте интернет и повторите или скачайте APK вручную:</string>
+    <string name="upd_bad_hash">Файл скачался с ошибкой: контрольная сумма не совпала. Скачайте ещё раз или вручную:</string>
+    <string name="upd_dl_failed">Не удалось скачать обновление. Попробуйте ещё раз или скачайте APK вручную:</string>
+    <string name="upd_allow">Разрешите этому приложению устанавливать приложения, вернитесь сюда и нажмите «Установить».</string>
+    <string name="upd_download">⬇️ Скачать и установить %1$s</string>
+    <string name="upd_install">📦 Установить %1$s</string>
+    <string name="upd_cancel">✖ Отменить загрузку</string>
+    <string name="upd_check">🔄 Проверить обновления</string>
+    <string name="upd_checked_at">Проверено: %1$s</string>
+    <string name="upd_debug">Это отладочная сборка: релизная версия встанет только после её удаления (и нового QR-кода).</string>
+    <string name="upd_progress">%1$s из %2$s · %3$d%%</string>
+    <string name="upd_speed">%1$s/с</string>
+    <string name="upd_left_s">осталось %1$d с</string>
+    <string name="upd_left_m">осталось %1$d мин</string>
+    <string name="upd_mb">%1$.1f МБ</string>
+    <string name="upd_banner">⬆️ Вышла версия приложения %1$s</string>
+    <string name="upd_open">Открыть</string>
+</resources>

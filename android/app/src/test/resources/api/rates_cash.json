@@ -1,0 +1,33 @@
+{
+ "source": {
+  "id": "cash",
+  "title": "ПриватБанк, наличный",
+  "short": "Приват нал",
+  "bank": "privat",
+  "kind": "cash",
+  "reference": false
+ },
+ "updated_at": "2026-12-22T21:30:33+02:00",
+ "stale": false,
+ "rates": [
+  {
+   "ccy": "USD",
+   "name": "доллар США",
+   "flag": "🇺🇸",
+   "base": "UAH",
+   "buy": "42.0716",
+   "sale": "42.6654",
+   "change": "0"
+  },
+  {
+   "ccy": "EUR",
+   "name": "евро",
+   "flag": "🇪🇺",
+   "base": "UAH",
+   "buy": "49.2497",
+   "sale": "49.9448",
+   "change": "0"
+  }
+ ],
+ "next": null
+}

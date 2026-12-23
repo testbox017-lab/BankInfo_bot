@@ -3,6 +3,8 @@ name: tests
 on:
   push:
     branches: [main]
+    # Приложение собирает android.yml: из-за правок только в нём бота не перевыкладываем
+    paths-ignore: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh"]
   pull_request:
 
 jobs:

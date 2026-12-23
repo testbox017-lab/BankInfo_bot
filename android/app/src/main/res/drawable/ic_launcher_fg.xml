@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Иконка по аватару бота (assets/avatar.png): монета с гривной, слиток и линия курса.
+     Рисунок уменьшен, чтобы круглая маска Android ничего не срезала. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="640" android:viewportHeight="640">
+    <group android:pivotX="322" android:pivotY="318" android:scaleX="0.66" android:scaleY="0.66">
+        <path android:fillColor="#EFB02E" android:pathData="M205,425L435,425L470,500L170,500z" />
+        <path android:fillColor="#FDE29A" android:pathData="M233,395L407,395L435,425L205,425z" />
+        <path android:fillColor="#C98A10" android:pathData="M320,135a115,115 0,1 1,0 230a115,115 0,1 1,0 -230z" />
+        <path android:fillColor="#F7C445" android:pathData="M320,146a104,104 0,1 1,0 208a104,104 0,1 1,0 -208z" />
+        <!-- ₴ -->
+        <path android:strokeColor="#7A4F00" android:strokeWidth="24"
+            android:pathData="M287,217C300,206 318,206 325,206C346,206 350,220 346,232C338,252 298,248 293,268C289,284 300,292 318,292C334,292 346,288 357,281" />
+        <path android:fillColor="#7A4F00" android:pathData="M266,229h108v13h-108zM266,256h108v13h-108z" />
+        <path android:strokeColor="#0F1F47" android:strokeWidth="28" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M88,412L188,363L257,390L375,290L450,312L548,210" />
+        <path android:strokeColor="#4FE0AE" android:strokeWidth="17" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M88,412L188,363L257,390L375,290L450,312L548,210" />
+        <path android:fillColor="#6FEBC0" android:pathData="M572,186L528,196L562,231z" />
+    </group>
+</vector>

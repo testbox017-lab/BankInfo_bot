@@ -1,0 +1,100 @@
+package ua.bankinfo.app
+
+import android.app.LocaleManager
+import android.os.LocaleList
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+
+/**
+ * «⚙️ Ещё». Порядок разделов единый для приложений всех ботов (образец: «Монитор»): подключение, язык,
+ * обновление приложения, выход. Из бота только подключение, остальное работает и без связи.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
+    var askLang by remember { mutableStateOf(false) }
+    val s = rememberLoad(api, "me") { it.me() }
+    PullToRefreshBox(isRefreshing = s.busy, onRefresh = s.refresh, modifier = Modifier.fillMaxSize()) {
+        Page {
+            Block(stringResource(R.string.conn_title)) {
+                LoadError(s)
+                Text(stringResource(R.string.conn_url, prefs.url))
+                s.data?.let {
+                    Text(stringResource(R.string.conn_device, it.device))
+                    Text(stringResource(R.string.conn_bot, it.version))
+                }
+                if (s.error != null) OutlinedButton(onClick = s.refresh) { Text(stringResource(R.string.conn_retry)) }
+                else if (s.tried > 0 && !s.busy) Text(stringResource(R.string.conn_ok))
+            }
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { askLang = true }) {
+                Text(stringResource(R.string.lang_button))
+            }
+            UpdateCard(ready = !s.busy)
+            Button(modifier = Modifier.fillMaxWidth(), onClick = onExit) { Text(stringResource(R.string.exit)) }
+        }
+    }
+    if (askLang) LanguageDialog { askLang = false }
+}
+
+/** «🚪 Выход»: закрыть приложение или отключить телефон от бота. */
+@Composable
+fun ExitDialog(onClose: () -> Unit, onLogout: () -> Unit) {
+    val activity = LocalActivity.current
+    var sure by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(if (sure) R.string.logout_title else R.string.exit_title)) },
+        text = { Text(stringResource(if (sure) R.string.logout_text else R.string.exit_text)) },
+        confirmButton = {
+            if (sure) TextButton(onClick = onLogout) { Text(stringResource(R.string.logout_yes)) }
+            else TextButton(onClick = { onClose(); activity?.finishAndRemoveTask() }) { Text(stringResource(R.string.exit_close)) }
+        },
+        dismissButton = {
+            if (sure) TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) }
+            else TextButton(onClick = { sure = true }) { Text(stringResource(R.string.exit_logout)) }
+        },
+    )
+}
+
+/** Язык приложения (Android 13+, LocaleManager): «как в системе», украинский или русский.
+ *  Android сам перезапускает экран с новым языком и показывает выбор в настройках приложения. */
+@Composable
+fun LanguageDialog(onDone: () -> Unit) {
+    val lm = LocalContext.current.getSystemService(LocaleManager::class.java)
+    val now = lm.applicationLocales.toLanguageTags()
+    fun pick(tag: String) {
+        lm.applicationLocales = if (tag.isEmpty()) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
+        onDone()
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(stringResource(R.string.lang_title)) },
+        text = {
+            Column {
+                listOf("" to R.string.lang_system, "uk" to R.string.lang_uk, "ru" to R.string.lang_ru).forEach { (tag, name) ->
+                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = { pick(tag) }) {
+                        Text((if (now == tag) "✓ " else "") + stringResource(name))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone) { Text(stringResource(R.string.cancel)) } },
+    )
+}
