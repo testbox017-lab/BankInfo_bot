@@ -20,6 +20,16 @@ class WidgetTest {
     }
 
     @Test
+    fun chosenCurrenciesOnly() {
+        val rates = listOf("CHF", "GBP", "EUR", "USD", "CZK").map(::rate)
+        fun shown(height: Int, vararg codes: String) = widgetRates(rates, height, codes.toList()).map { it.ccy.code }
+        assertEquals(listOf("USD", "CHF"), shown(900, "CHF", "USD"))
+        assertEquals(listOf("USD"), shown(60, "CHF", "USD"))
+        // у банка нет ни одной из выбранных: показываем основные, а не пустой виджет
+        assertEquals(listOf("USD", "EUR", "GBP"), shown(0, "JPY"))
+    }
+
+    @Test
     fun lockReturnsAfterMinuteAway() {
         Lock.open.value = true
         Lock.hidden(1_000)

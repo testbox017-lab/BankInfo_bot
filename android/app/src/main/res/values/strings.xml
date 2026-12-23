@@ -225,14 +225,25 @@
     <string name="widget_not_linked">📱 Підключіть телефон до бота в застосунку</string>
     <string name="widget_offline">⚠️ Немає зв\'язку з ботом</string>
     <string name="widget_updated">🔄 оновлено %1$s · натисніть, щоб оновити</string>
-    <string name="widget_saved">⚠️ немає зв\'язку, дані за %1$s · 🔄 оновити</string>
+    <string name="widget_saved">⚠️ не оновилося, курси за %1$s · 🔄 оновити</string>
     <string name="widget_retry">🔄 натисніть, щоб оновити</string>
     <string name="widget_add">➕ Віджет на головний екран</string>
-    <string name="widget_hint">Показує банк, який ви останнім вибрали в «Курсах». Якщо кнопка не спрацювала: довге натискання на головному екрані → «Віджети» (на Xiaomi і POCO внизу списку, «Віджети Android»).</string>
+    <string name="widget_hint">Віджетів може бути кілька, у кожного свої банк і валюти: натисніть на віджет у цьому списку. Якщо кнопка не спрацювала: довге натискання на головному екрані → «Віджети» (на Xiaomi і POCO внизу списку, «Віджети Android»).</string>
     <string name="lock_title">🔒 Вхід за відбитком</string>
     <string name="lock_hint">Відбиток, обличчя або PIN телефону під час відкриття застосунку. Сповіщення й віджет видно без нього.</string>
     <string name="lock_missing">Спершу ввімкніть на телефоні блокування екрана.</string>
     <string name="lock_confirm">Підтвердіть, що це ви</string>
     <string name="lock_prompt">Підтвердіть, що це ви, щоб відкрити застосунок</string>
     <string name="lock_open">Відкрити</string>
+    <string name="back">← Назад</string>
+    <string name="rate_alert">🔔 Додати сповіщення</string>
+    <string name="rates_tap">Натисніть на валюту: графік і сповіщення про курс.</string>
+    <string name="asset_tap">Натисніть на рядок, щоб додати сповіщення.</string>
+    <string name="widget_title">🧩 Віджети</string>
+    <string name="widget_setup">Налаштування віджета</string>
+    <string name="widget_bank">Банк</string>
+    <string name="widget_follow">Як у «Курсах»</string>
+    <string name="widget_ccys">Валюти</string>
+    <string name="widget_auto">основні</string>
+    <string name="widget_fits">Не більше %1$d. Скільки з них видно, залежить від висоти віджета: її можна змінити на головному екрані.</string>
 </resources>

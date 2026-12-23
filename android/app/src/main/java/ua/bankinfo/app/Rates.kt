@@ -1,9 +1,11 @@
 package ua.bankinfo.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,7 +27,7 @@ const val CRYPTO = "crypto"
 
 /** «🏦 Курсы»: банк и вид курса сверху, под ними все валюты банка, металлы НБУ или криптовалюты. */
 @Composable
-fun RatesTab(api: Api, prefs: Prefs, catalog: Catalog, favourite: String) {
+fun RatesTab(api: Api, prefs: Prefs, catalog: Catalog, favourite: String, onAlert: (kind: String, code: String) -> Unit) {
     val known = catalog.sources.map { it.id } + METALS + CRYPTO
     var saved by rememberSaveable { mutableStateOf(prefs.choice("rates", favourite)) }
     val source = saved.takeIf { it in known } ?: known.first()
@@ -40,6 +42,14 @@ fun RatesTab(api: Api, prefs: Prefs, catalog: Catalog, favourite: String) {
     }
 
     val bank = catalog.banks.firstOrNull { b -> b.sources.any { it.id == source } }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }        // валюта, на которую нажали
+    val load = if (bank == null) null else rememberLoad(api, source) { it.rates(source) }
+    load?.data?.let { d ->
+        d.rates.firstOrNull { it.ccy.code == opened }?.let { r ->
+            RateScreen(api, prefs, catalog, d, r, onAlert = { onAlert(source, r.ccy.code) }) { opened = null }
+            return
+        }
+    }
     Column {
         Chips(
             catalog.banks.map { it.id to it.title } +
@@ -55,15 +65,15 @@ fun RatesTab(api: Api, prefs: Prefs, catalog: Catalog, favourite: String) {
             bank.sources.map { it.id to stringResource(if (it.kind == "cash") R.string.cash else R.string.card) }, source, onSelect = ::pick,
         )
         when (source) {
-            METALS -> Loader(rememberLoad(api, METALS) { it.metals() }) { MetalList(it) }
-            CRYPTO -> Loader(rememberLoad(api, CRYPTO) { it.crypto() }) { CoinList(it) }
-            else -> Loader(rememberLoad(api, source) { it.rates(source) }) { RateList(it) }
+            METALS -> Loader(rememberLoad(api, METALS) { it.metals() }) { d -> MetalList(d) { onAlert("metal", it) } }
+            CRYPTO -> Loader(rememberLoad(api, CRYPTO) { it.crypto() }) { d -> CoinList(d) { onAlert("crypto", it) } }
+            else -> load?.let { l -> Loader(l) { d -> RateList(d) { opened = it } } }
         }
     }
 }
 
 @Composable
-private fun RateList(d: Rates) {
+private fun RateList(d: Rates, onOpen: (String) -> Unit) {
     if (d.rates.isEmpty()) {
         Text(stringResource(R.string.rates_empty))
         return
@@ -73,15 +83,16 @@ private fun RateList(d: Rates) {
         val main = d.next.filter { it.ccy.code in MAIN }
         RateTable(main.ifEmpty { d.next.take(MAIN.size) }, header = false)
     }
-    Block(d.source.title) { RateTable(d.rates, header = true) }
+    Block(d.source.title) { RateTable(d.rates, header = true, onOpen = onOpen) }
     DataTime(d.at, d.stale)
+    Hint(stringResource(R.string.rates_tap))
     Hint(stringResource(if (d.rates.all { it.single }) R.string.nbu_hint else R.string.rates_hint))
 }
 
 val MAIN = listOf("USD", "EUR", "PLN", "GBP")
 
 @Composable
-private fun RateTable(rates: List<Rate>, header: Boolean) {
+fun RateTable(rates: List<Rate>, header: Boolean, onOpen: ((String) -> Unit)? = null) {
     val single = rates.all { it.single }
     if (header) Row(Modifier.fillMaxWidth()) {
         Hint(stringResource(R.string.col_ccy), Modifier.weight(1.3f))
@@ -91,7 +102,10 @@ private fun RateTable(rates: List<Rate>, header: Boolean) {
     rates.forEachIndexed { i, r ->
         if (i > 0 || header) HorizontalDivider()
         val unit = if (r.base == "UAH") "" else " " + r.base
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().then(if (onOpen == null) Modifier else Modifier.clickable { onOpen(r.ccy.code) }).padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Name("${r.ccy.flag} ${r.ccy.code}", r.ccy.name.takeIf { it != r.ccy.code }, Modifier.weight(1.3f))
             if (!single) Text(rateText(r.buy) + unit, Modifier.weight(1f), style = digits(), textAlign = TextAlign.End)
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
@@ -110,8 +124,8 @@ private fun Name(title: String, sub: String?, modifier: Modifier) = Column(modif
 
 /** Строка металла или монеты: слева название, справа цена и строка под ней. */
 @Composable
-private fun Priced(title: String, sub: String?, price: String, under: String?) {
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+private fun Priced(title: String, sub: String?, price: String, under: String?, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Name(title, sub, Modifier.weight(1f))
         Column(horizontalAlignment = Alignment.End) {
             Text(price, style = digits())
@@ -121,7 +135,7 @@ private fun Priced(title: String, sub: String?, price: String, under: String?) {
 }
 
 @Composable
-private fun MetalList(d: Metals) {
+private fun MetalList(d: Metals, onOpen: (String) -> Unit) {
     if (d.items.isEmpty()) {
         Text(stringResource(R.string.rates_empty))
         return
@@ -132,15 +146,16 @@ private fun MetalList(d: Metals) {
             Priced(
                 m.name.replaceFirstChar { it.uppercase() }, m.code,
                 stringResource(R.string.metal_gram, money(m.gram)), stringResource(R.string.metal_ounce, money(m.ounce)),
-            )
+            ) { onOpen(m.code) }
         }
     }
     DataTime(d.at, d.stale)
+    Hint(stringResource(R.string.asset_tap))
     Hint(stringResource(R.string.metals_hint, dateText(d.items.first().date)))
 }
 
 @Composable
-private fun CoinList(d: Crypto) {
+private fun CoinList(d: Crypto, onOpen: (String) -> Unit) {
     if (d.items.isEmpty()) {
         Text(stringResource(R.string.rates_empty))
         return
@@ -149,9 +164,10 @@ private fun CoinList(d: Crypto) {
         d.items.forEachIndexed { i, c ->
             if (i > 0) HorizontalDivider()
             val under = listOfNotNull(c.uah?.let { coinText(it) + " ₴" }, changeText(c.change, "%")).joinToString(" · ")
-            Priced(c.code, c.name, "$" + coinText(c.usd), under.ifEmpty { null })
+            Priced(c.code, c.name, "$" + coinText(c.usd), under.ifEmpty { null }) { onOpen(c.code) }
         }
     }
     DataTime(d.at, d.stale)
+    Hint(stringResource(R.string.asset_tap))
     Hint(stringResource(R.string.crypto_hint))
 }

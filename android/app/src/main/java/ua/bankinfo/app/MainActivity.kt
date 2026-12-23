@@ -124,11 +124,17 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize()) {
                     val change by Session.changes.collectAsState()
-                    if (prefs.lock && !Lock.open.value) LockScreen()
-                    else if (remember(change) { prefs.linked }) {
-                        // новое подключение: все экраны с нуля
-                        key(remember(change) { prefs.token }) {
-                            MainScreen(remember { Session.api(ctx) }, prefs, note) { Session.logout(ctx) }
+                    val linked = remember(change) { prefs.linked }
+                    val screens = rememberSaveableStateHolder()
+                    // без подключения закрывать нечего, а отпечаток посреди сканирования QR только помешал бы
+                    if (linked && prefs.lock && !Lock.open.value) LockScreen()
+                    else if (linked) {
+                        // новое подключение: все экраны с нуля; после отпечатка: то же место, что и до него
+                        val token = remember(change) { prefs.token }
+                        key(token) {
+                            screens.SaveableStateProvider(token.hashCode()) {
+                                MainScreen(remember { Session.api(ctx) }, prefs, note) { Session.logout(ctx) }
+                            }
                         }
                         if (linkText.value != null) AskRelink(
                             onYes = { Session.logout(ctx) },    // ссылка остаётся: её заберёт экран подключения
@@ -263,6 +269,7 @@ fun MainScreen(api: Api, prefs: Prefs, tapped: MutableState<Note?>, onLogout: ()
     var tab by rememberSaveable { mutableStateOf(Tab.Rates) }
     var history by rememberSaveable { mutableStateOf(false) }       // «Сигналы» открыты на истории
     var opened by remember { mutableStateOf<Note?>(null) }          // текст нажатого уведомления над экраном
+    var newAlert by rememberSaveable { mutableStateOf<String?>(null) }  // «вид/код»: добавить уведомление из «Курсов»
     var opens by rememberSaveable { mutableIntStateOf(0) }          // открыли по уведомлению: выбор на экранах заново из Prefs
     var askExit by remember { mutableStateOf(false) }
     val app = LocalContext.current.applicationContext
@@ -324,9 +331,13 @@ fun MainScreen(api: Api, prefs: Prefs, tapped: MutableState<Note?>, onLogout: ()
                     val d = catalog.data
                     when {
                         tab == Tab.More -> MoreTab(api, prefs) { askExit = true }
-                        tab == Tab.Alerts -> AlertsTab(api, d?.first, history, { history = it }, ::open) { Loader(catalog) { } }
+                        tab == Tab.Alerts -> AlertsTab(api, d?.first, history, { history = it }, ::open, newAlert, { newAlert = null }) { Loader(catalog) { } }
                         d == null -> Loader(catalog) { }
-                        tab == Tab.Rates -> RatesTab(api, prefs, d.first, d.second.favourite)
+                        tab == Tab.Rates -> RatesTab(api, prefs, d.first, d.second.favourite) { kind, code ->
+                            newAlert = "$kind/$code"
+                            history = false
+                            tab = Tab.Alerts
+                        }
                         tab == Tab.Compare -> CompareTab(api, prefs, d.first)
                         else -> ChartsTab(api, prefs, d.first)
                     }

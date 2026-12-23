@@ -2,6 +2,8 @@ package ua.bankinfo.app
 
 import android.app.Activity
 import android.app.LocaleManager
+import android.appwidget.AppWidgetManager
+import android.content.Intent
 import android.os.LocaleList
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -61,7 +64,7 @@ fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
             }
             Block { PushSection(api, prefs, s.data) }
             LockSwitch(prefs)
-            WidgetButton()
+            Widgets()
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { askLang = true }) {
                 Text(stringResource(R.string.lang_button))
             }
@@ -103,11 +106,25 @@ private fun LockSwitch(prefs: Prefs) {
     }
 }
 
+/** Виджеты, которые уже стоят на главном экране (нажатие открывает настройку), и кнопка «добавить». */
 @Composable
-private fun WidgetButton() {
+private fun Widgets() {
     val ctx = LocalContext.current
-    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { Widget.pin(ctx) }) { Text(stringResource(R.string.widget_add)) }
-    Hint(stringResource(R.string.widget_hint))
+    var ids by remember { mutableStateOf(emptyList<Int>()) }
+    LifecycleResumeEffect(Unit) {
+        ids = Widget.ids(ctx).toList()
+        onPauseOrDispose { }
+    }
+    Block(stringResource(R.string.widget_title)) {
+        ids.forEach { id ->
+            val codes = Widget.codes(ctx, id).joinToString(", ").ifEmpty { stringResource(R.string.widget_auto) }
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                ctx.startActivity(Intent(ctx, WidgetActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+            }) { Text("⚙️ " + Widget.title(ctx, id).ifEmpty { stringResource(R.string.app_name) } + " · " + codes) }
+        }
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { Widget.pin(ctx) }) { Text(stringResource(R.string.widget_add)) }
+        Hint(stringResource(R.string.widget_hint))
+    }
 }
 
 /** «🔔 Push-уведомления»: выбор действует на телефоне сразу, бот узнаёт о нём при первой связи. */

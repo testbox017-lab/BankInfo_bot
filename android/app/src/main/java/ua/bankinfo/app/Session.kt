@@ -37,7 +37,9 @@ object Session {
         Offline.wipe(context.filesDir)
         History.of(context.filesDir).clear()        // могли подключить к другому пользователю
         Prefs(context).link(url, token)
+        Lock.open.value = true      // телефон только что подключили сами, отпечаток сразу не спрашиваем
         changed()
+        Widget.poke(context, now = true)
     }
 
     /** Бот не принял токен. Ответ на старый токен после нового подключения не считается. */

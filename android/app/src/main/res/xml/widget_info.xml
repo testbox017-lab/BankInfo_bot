@@ -3,6 +3,8 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_desc"
     android:initialLayout="@layout/widget"
+    android:configure="ua.bankinfo.app.WidgetActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:previewLayout="@layout/widget"
     android:minWidth="180dp"
     android:minHeight="80dp"
