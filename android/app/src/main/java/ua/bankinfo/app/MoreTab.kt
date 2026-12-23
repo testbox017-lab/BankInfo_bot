@@ -1,15 +1,18 @@
 package ua.bankinfo.app
 
+import android.app.Activity
 import android.app.LocaleManager
 import android.os.LocaleList
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -17,15 +20,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * «⚙️ Ещё». Порядок разделов единый для приложений всех ботов (образец: «Монитор»): разделы бота (сводка, тихие
- * часы), подключение, push, язык, обновление приложения, выход. Язык, обновление и выход работают и без связи.
+ * часы), подключение, push, отпечаток, виджет, язык, обновление приложения, выход. Язык, обновление и выход работают и без связи.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +60,8 @@ fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
                 else if (s.tried > 0 && !s.busy) Text(stringResource(R.string.conn_ok))
             }
             Block { PushSection(api, prefs, s.data) }
+            LockSwitch(prefs)
+            WidgetButton()
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { askLang = true }) {
                 Text(stringResource(R.string.lang_button))
             }
@@ -60,6 +70,44 @@ fun MoreTab(api: Api, prefs: Prefs, onExit: () -> Unit) {
         }
     }
     if (askLang) LanguageDialog { askLang = false }
+}
+
+/** «🔒 Вход по отпечатку»: и включить, и выключить можно только после подтверждения. */
+@Composable
+private fun LockSwitch(prefs: Prefs) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var on by remember { mutableStateOf(prefs.lock) }
+    var missing by remember { mutableStateOf(false) }
+    val title = stringResource(R.string.lock_title)
+    val prompt = stringResource(R.string.lock_confirm)
+    Block {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f))
+            Switch(checked = on, modifier = Modifier.semantics { contentDescription = title }, onCheckedChange = { want ->
+                // выключить можно и без подтверждения, если блокировки экрана на телефоне больше нет
+                val can = Auth.available(ctx)
+                missing = want && !can
+                if (!missing) scope.launch {
+                    if (!can || Auth.confirm(ctx, title, prompt)) {
+                        on = want
+                        prefs.lock = want
+                        Lock.open.value = true
+                        (ctx as? Activity)?.setRecentsScreenshotEnabled(!want)
+                    }
+                }
+            })
+        }
+        Hint(stringResource(R.string.lock_hint))
+        if (missing) ErrorText(stringResource(R.string.lock_missing))
+    }
+}
+
+@Composable
+private fun WidgetButton() {
+    val ctx = LocalContext.current
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { Widget.pin(ctx) }) { Text(stringResource(R.string.widget_add)) }
+    Hint(stringResource(R.string.widget_hint))
 }
 
 /** «🔔 Push-уведомления»: выбор действует на телефоне сразу, бот узнаёт о нём при первой связи. */
@@ -83,8 +131,8 @@ private fun PushSection(api: Api, prefs: Prefs, me: Me?) {
                 ctx.getString(R.string.push_no_link)
             } catch (e: ApiError) {
                 if (e is ApiError.Server && e.code == 404) ctx.getString(R.string.push_off_server) else errText(ctx, e)
-            } catch (_: Exception) {        // Firebase не выдал адрес: нет сервисов Google или связи с ними
-                ctx.getString(R.string.push_no_google)
+            } catch (e: Exception) {        // Firebase не выдал адрес: нет сервисов Google или связи с ними
+                ctx.getString(R.string.push_no_google, rootCause(e))
             }
         },
         probe = api::pushTest,

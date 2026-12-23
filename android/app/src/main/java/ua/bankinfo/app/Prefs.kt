@@ -39,6 +39,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("push_asked", false)
         set(v) = sp.edit().putBoolean("push_asked", v).apply()
 
+    /** Вход по отпечатку: выключен, пока не включат в «Ещё». */
+    var lock: Boolean
+        get() = sp.getBoolean("lock", false)
+        set(v) = sp.edit().putBoolean("lock", v).apply()
+
     fun link(url: String, token: String) =
         sp.edit().putString("url", url).putString("token", token).remove("device").remove("lost").apply()
 

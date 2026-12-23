@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -28,7 +29,15 @@ fun RatesTab(api: Api, prefs: Prefs, catalog: Catalog, favourite: String) {
     val known = catalog.sources.map { it.id } + METALS + CRYPTO
     var saved by rememberSaveable { mutableStateOf(prefs.choice("rates", favourite)) }
     val source = saved.takeIf { it in known } ?: known.first()
-    fun pick(id: String) { saved = id; prefs.choose("rates", id) }
+    val ctx = LocalContext.current
+    fun pick(id: String) {
+        saved = id
+        prefs.choose("rates", id)
+        if (id != METALS && id != CRYPTO) {     // виджет показывает последний выбранный банк
+            prefs.choose(Widget.CHOICE, id)
+            Widget.poke(ctx, now = true)
+        }
+    }
 
     val bank = catalog.banks.firstOrNull { b -> b.sources.any { it.id == source } }
     Column {
@@ -69,7 +78,7 @@ private fun RateList(d: Rates) {
     Hint(stringResource(if (d.rates.all { it.single }) R.string.nbu_hint else R.string.rates_hint))
 }
 
-private val MAIN = listOf("USD", "EUR", "PLN", "GBP")
+val MAIN = listOf("USD", "EUR", "PLN", "GBP")
 
 @Composable
 private fun RateTable(rates: List<Rate>, header: Boolean) {

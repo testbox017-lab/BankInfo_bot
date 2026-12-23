@@ -205,7 +205,7 @@
     <string name="push_battery">🔋 Налаштування додатка в Android</string>
     <string name="push_kinds">Які види показувати на цьому телефоні</string>
     <string name="push_kinds_hint">Вимкнені не з\'являються у шторці, але залишаються в історії. У Telegram усе надходить, як раніше.</string>
-    <string name="push_no_google">⚠️ Firebase не відповів. Перевірте інтернет і сервіси Google на телефоні.</string>
+    <string name="push_no_google">⚠️ Firebase не відповів: %1$s. Перевірте інтернет і сервіси Google на телефоні.</string>
     <string name="kind_rate">Сигнали про курс</string>
     <string name="kind_digest">Щоденне зведення</string>
     <string name="kind_news">Оголошення бота</string>
@@ -219,4 +219,20 @@
     <string name="history_open">Відкрити курс</string>
     <string name="history_more">натисніть, щоб розгорнути</string>
     <string name="close">Закрити</string>
+
+    <!-- виджет и вход по отпечатку -->
+    <string name="widget_desc">Курси валют вибраного банку</string>
+    <string name="widget_not_linked">📱 Підключіть телефон до бота в застосунку</string>
+    <string name="widget_offline">⚠️ Немає зв\'язку з ботом</string>
+    <string name="widget_updated">🔄 оновлено %1$s · натисніть, щоб оновити</string>
+    <string name="widget_saved">⚠️ немає зв\'язку, дані за %1$s · 🔄 оновити</string>
+    <string name="widget_retry">🔄 натисніть, щоб оновити</string>
+    <string name="widget_add">➕ Віджет на головний екран</string>
+    <string name="widget_hint">Показує банк, який ви останнім вибрали в «Курсах». Якщо кнопка не спрацювала: довге натискання на головному екрані → «Віджети» (на Xiaomi і POCO внизу списку, «Віджети Android»).</string>
+    <string name="lock_title">🔒 Вхід за відбитком</string>
+    <string name="lock_hint">Відбиток, обличчя або PIN телефону під час відкриття застосунку. Сповіщення й віджет видно без нього.</string>
+    <string name="lock_missing">Спершу ввімкніть на телефоні блокування екрана.</string>
+    <string name="lock_confirm">Підтвердіть, що це ви</string>
+    <string name="lock_prompt">Підтвердіть, що це ви, щоб відкрити застосунок</string>
+    <string name="lock_open">Відкрити</string>
 </resources>

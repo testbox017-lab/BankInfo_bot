@@ -88,6 +88,23 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        Lock.shown()
+        // в списке недавних приложений вместо снимка экрана пусто, если приложение закрыто отпечатком
+        setRecentsScreenshotEnabled(!Prefs(this).lock)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Lock.hidden()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Widget.poke(this)
+    }
+
     // поворот и смену темы экран переживает без перезапуска (configChanges в манифесте),
     // но цвет значков системных панелей нужно выставить заново
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -107,7 +124,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize()) {
                     val change by Session.changes.collectAsState()
-                    if (remember(change) { prefs.linked }) {
+                    if (prefs.lock && !Lock.open.value) LockScreen()
+                    else if (remember(change) { prefs.linked }) {
                         // новое подключение: все экраны с нуля
                         key(remember(change) { prefs.token }) {
                             MainScreen(remember { Session.api(ctx) }, prefs, note) { Session.logout(ctx) }
