@@ -62,7 +62,7 @@ object Push {
 
     /** Растёт с каждым push: открытая история перечитывает себя. */
     val arrived = MutableStateFlow(0)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** В сборке есть настройки Firebase (секрет GOOGLE_SERVICES_JSON в CI). */
     val built: Boolean get() = BuildConfig.FCM_APP_ID.isNotBlank()
@@ -123,6 +123,7 @@ object Push {
         val app = context.applicationContext
         app.getSystemService(NotificationManager::class.java).cancelAll()
         seen(app).edit().clear().apply()
+        Widget.disconnected(app)
         if (!built) return
         scope.launch {
             tokenLock.withLock {
@@ -172,6 +173,7 @@ object Push {
         if (!test) {
             History.of(context.filesDir).add(note)
             arrived.update { it + 1 }
+            Widget.poke(context, now = note.kind == RATE)
         }
         val key = data["key"].orEmpty().ifBlank { "n${note.id}" }
         if (!inOrder(context, key, note.id)) return

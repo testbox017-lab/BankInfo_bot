@@ -217,4 +217,20 @@
     <string name="history_open">Открыть курс</string>
     <string name="history_more">нажмите, чтобы раскрыть</string>
     <string name="close">Закрыть</string>
+
+    <!-- виджет и вход по отпечатку -->
+    <string name="widget_desc">Курсы валют выбранного банка</string>
+    <string name="widget_not_linked">📱 Подключите телефон к боту в приложении</string>
+    <string name="widget_offline">⚠️ Нет связи с ботом</string>
+    <string name="widget_updated">🔄 обновлено %1$s · нажмите, чтобы обновить</string>
+    <string name="widget_saved">⚠️ нет связи, данные за %1$s · 🔄 обновить</string>
+    <string name="widget_retry">🔄 нажмите, чтобы обновить</string>
+    <string name="widget_add">➕ Виджет на главный экран</string>
+    <string name="widget_hint">Показывает банк, который вы последним выбрали в «Курсах». Если кнопка не сработала: долгое нажатие на главном экране → «Виджеты» (на Xiaomi и POCO внизу списка, «Android-виджеты»).</string>
+    <string name="lock_title">🔒 Вход по отпечатку</string>
+    <string name="lock_hint">Отпечаток, лицо или PIN телефона при открытии приложения. Уведомления и виджет видны без него.</string>
+    <string name="lock_missing">Сначала включите на телефоне блокировку экрана.</string>
+    <string name="lock_confirm">Подтвердите, что это вы</string>
+    <string name="lock_prompt">Подтвердите, что это вы, чтобы открыть приложение</string>
+    <string name="lock_open">Открыть</string>
 </resources>
