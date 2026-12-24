@@ -112,7 +112,7 @@ public class NewAlertDialog
     {
         if (codes.Count == 0) return;
         if (codes.All(c => c.Id != _code)) _code = codes[0].Id;
-        var kinds = new[] { (Bank, "🏦 Банк"), (Best, "⭐ Лучший курс") }.Concat((_s.Assets ?? []).Select(a => (a.Kind, a.Kind == "metal" ? "🥇 Металлы" : "🪙 Крипто")));
+        var kinds = new[] { (Bank, "🏦 Банк"), (Best, "⭐ Лучший курс") }.Concat((_s.Assets ?? []).Select(a => (a.Kind, a.Kind == "metal" ? "🥇 Металлы" : "₿ Крипто")));
         _top.Content = Ui.Column(8,
             Ui.Chips(kinds, _what, w => { _what = w; _text.Text = ""; Fill(); }),
             Ui.Row(12,

@@ -225,7 +225,11 @@ public class Plot : Painted
         Pointed?.Invoke(_at);
     }
 
-    protected override void OnMouseMove(MouseEventArgs e) => Point((e.GetPosition(this).X - _axis) / Math.Max(1, ActualWidth - _axis));
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var x = e.GetPosition(this).X - _axis;
+        Point(x < 0 ? null : x / Math.Max(1, ActualWidth - _axis));   // над подписями оси отметки нет
+    }
     protected override void OnMouseLeave(MouseEventArgs e) => Point(null);
 
     protected override void OnRender(DrawingContext dc)

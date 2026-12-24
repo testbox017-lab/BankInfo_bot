@@ -254,7 +254,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 
 ## 🖥 Приложение для Windows
 
-Те же курсы, сравнение, графики, сигналы и сводка на ПК, с уведомлениями Windows, пока приложение в трее. **Установить:** [BankInfo-Setup.exe](https://github.com/testbox017-lab/BankInfo_bot/releases/download/win-latest/BankInfo-Setup.exe), затем отправить боту `/app add ПК` и вставить в приложение ссылку из-под QR-кода. Нужен включённый API (ниже). Подробности и сборка: [windows/README.md](windows/README.md).
+Те же курсы, сравнение, графики, сигналы и сводка на ПК, с уведомлениями Windows, пока приложение в трее. **Установить:** [BankInfo-Setup.exe](https://github.com/testbox017-lab/BankInfo_bot/releases/download/win-latest/BankInfo-Setup.exe), затем отправить боту `/app add ПК` и вставить в приложение ссылку из-под QR-кода. Нужен включённый API (см. «API для приложения»). Подробности и сборка: [windows/README.md](windows/README.md).
 
 ## 🧬 Миграции базы
 

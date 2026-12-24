@@ -90,11 +90,14 @@ internal static class Own
 
         w.Go("rates");
         Wait(w);
-        Click(w, "Ещё валюты: 4");
-        Failed.AddRange(Shows(w, "CHF") ? [] : ["Остальные валюты не показаны"]);
-        ShotTall(w, "rates-all");
+        bool Seen(string code) => All<TextBlock>(w).Any(t => TextOf(t) == code && t.IsVisible);
+        if (!Seen("CHF")) Failed.Add("Без своих валют видны не все");
         Modal(w, "⭐ Мои валюты", d => { Click(d, "JPY"); Shot(d, "mine", wait: false); Click(d, "Сохранить"); });
-        if (Button(w, "Ещё валюты: 7") == null) Failed.Add("Мои валюты не применились");
+        Wait(w);
+        if (Seen("CHF") || !Seen("JPY")) Failed.Add("Мои валюты не применились");
+        Click(w, "Ещё валюты: 7");
+        ShotTall(w, "rates-mine");
+        if (!Seen("CHF")) Failed.Add("Остальные валюты не раскрылись");
         shell.Settings.Choose("my_ccys", "");
         Click(w, "Монобанк");
         Shot(w, "rates-stale");
@@ -102,7 +105,7 @@ internal static class Own
         ShotTall(w, "rates-nbu");
         Click(w, "🥇 Металлы");
         Shot(w, "metals");
-        Click(w, "🪙 Крипто");
+        Click(w, "₿ Крипто");
         Shot(w, "crypto");
         Click(w, "ПриватБанк");
         Wait(w);
@@ -134,7 +137,7 @@ internal static class Own
         Modal(w, "➕ Добавить сигнал",
             [d => Click(d, "⭐ Лучший курс"), d => { Find<TextBox>(d)!.Text = "41"; Shot(d, "alert-best", wait: false); Click(d, "Дальше"); }, .. Yes()]);
         Body("""{"kind":"best_cash","ccy":"USD","side":"sale","threshold":"41"}""", "Сигнал о лучшем курсе");
-        Modal(w, "Удалить: НБУ: EUR ±1%", Yes("alert-delete"));
+        Modal(w, "Удалить: НБУ: EUR ±1%", d => { Shot(d, "alert-delete", wait: false); Click(d, "Да"); });
         Sent(bot, "POST /alerts/delete");
         Body("\"id\":2", "Удаление сигнала");
 

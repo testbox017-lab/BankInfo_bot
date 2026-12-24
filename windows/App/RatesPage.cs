@@ -29,7 +29,7 @@ public class RatesPage : CatalogPage
         var bank = cat.Banks!.FirstOrDefault(b => (b.Sources ?? []).Any(s => s.Id == _source));
         Load();
         return Ui.Column(0,
-            Ui.Chips(cat.Banks!.Select(b => (b.Id, b.Title)).Append((Metals, "🥇 Металлы")).Append((Crypto, "🪙 Крипто")), bank?.Id ?? _source, id =>
+            Ui.Chips(cat.Banks!.Select(b => (b.Id, b.Title)).Append((Metals, "🥇 Металлы")).Append((Crypto, "₿ Крипто")), bank?.Id ?? _source, id =>
             {
                 // тот же вид курса в другом банке, если он там есть
                 var kind = bank?.Sources!.First(s => s.Id == _source).Kind;
