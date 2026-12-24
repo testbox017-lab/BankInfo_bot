@@ -19,3 +19,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  - package-ecosystem: nuget      # приложение для ПК; Velopack обновлять вместе с vpk в windows.yml
+    directory: /windows/App
+    schedule:
+      interval: monthly

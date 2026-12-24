@@ -129,3 +129,23 @@ class AppDevice(Base):
     code_msg: Mapped[int | None] = mapped_column(BigInteger)
     # Адрес телефона в Firebase; None = push на него не слать
     fcm_token: Mapped[str | None] = mapped_column(Text)
+
+
+class AppMessage(Base):
+    """Сообщение бота для приложений (лента): приложение на ПК забирает новые по номеру, push у Windows нет."""
+
+    __tablename__ = "app_messages"
+    # AUTOINCREMENT: номер удалённого сообщения не достанется новому, иначе ПК счёл бы новое уже показанным
+    __table_args__ = (Index("ix_app_messages_user", "user_id", "id"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    sent_at: Mapped[datetime] = mapped_column(DateTime)  # UTC
+    kind: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    # Одинаковый key у повторов одного сигнала; src и ccy: какой курс открыть по нажатию
+    key: Mapped[str] = mapped_column(String(32))
+    src: Mapped[str] = mapped_column(String(16))
+    ccy: Mapped[str] = mapped_column(String(16))
+    silent: Mapped[bool] = mapped_column(Boolean)

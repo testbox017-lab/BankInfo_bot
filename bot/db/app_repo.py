@@ -1,11 +1,11 @@
-"""Телефоны с приложением (таблица app_devices). Все времена в UTC без часового пояса."""
+"""Телефоны и ПК с приложением (таблица app_devices) и лента сообщений для них (app_messages). Все времена в UTC без часового пояса."""
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import AppDevice, User
+from .models import AppDevice, AppMessage, User
 
 
 async def list_devices(s: AsyncSession, user_id: int) -> list[AppDevice]:
@@ -103,3 +103,41 @@ async def forget_code(s: AsyncSession, device_id: int) -> None:
     await s.execute(update(AppDevice).where(AppDevice.id == device_id)
                     .values(code_until=None, code_chat=None, code_msg=None))
     await s.commit()
+
+
+# --- Лента: что бот прислал сам ---
+
+FEED_MAX = 300  # сообщений на пользователя
+
+
+@dataclass(frozen=True)
+class Reader:
+    """Кому писать в ленту: пользователь чата, у которого подключён телефон или ПК."""
+    user_id: int
+    quiet_from: int | None
+    quiet_to: int | None
+
+
+async def feed_readers(s: AsyncSession, chat_id: int) -> list[Reader]:
+    rows = await s.execute(select(User.id, User.quiet_from, User.quiet_to).where(
+        User.chat_id == chat_id, select(AppDevice.id).where(AppDevice.user_id == User.id, AppDevice.linked).exists()))
+    return [Reader(*row) for row in rows]
+
+
+async def add_message(s: AsyncSession, message: AppMessage) -> None:
+    s.add(message)
+    await s.flush()
+    old = await s.scalar(select(AppMessage.id).where(AppMessage.user_id == message.user_id)
+                         .order_by(AppMessage.id.desc()).offset(FEED_MAX).limit(1))
+    if old is not None:
+        await s.execute(delete(AppMessage).where(AppMessage.user_id == message.user_id, AppMessage.id <= old))
+    await s.commit()
+
+
+async def last_message(s: AsyncSession, user_id: int) -> int:
+    return await s.scalar(select(func.max(AppMessage.id)).where(AppMessage.user_id == user_id)) or 0
+
+
+async def messages_after(s: AsyncSession, user_id: int, after: int, limit: int) -> list[AppMessage]:
+    return list(await s.scalars(select(AppMessage).where(AppMessage.user_id == user_id, AppMessage.id > after)
+                                .order_by(AppMessage.id).limit(limit)))

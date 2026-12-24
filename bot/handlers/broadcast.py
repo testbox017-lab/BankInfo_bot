@@ -14,8 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..access import AccessControl, show_screen
 from ..db import repo
+from ..feed import Feed
 from ..notifications import BLOCKED, RETRY, SEND_INTERVAL, _disable_blocked, _safe_send
-from ..push import NEWS, Msg, Pusher
+from ..push import NEWS, Msg
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ async def cmd_broadcast(message: Message, command: CommandObject, session: Async
 
 async def cb_broadcast(call: CallbackQuery, callback_data: Bcast, bot: Bot, session: AsyncSession,
                        access: AccessControl, sessionmaker: async_sessionmaker | None = None,
-                       pusher: Pusher | None = None) -> None:
+                       feed: Feed | None = None) -> None:
     if not access.is_admin(call.from_user.id):
         await call.answer()
         return
@@ -100,8 +101,8 @@ async def cb_broadcast(call: CallbackQuery, callback_data: Bcast, bot: Bot, sess
 
     async def send(chat_id: int, body: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
         await bot.send_message(chat_id, body, reply_markup=reply_markup)
-        if pusher:
-            pusher.publish(chat_id, body)
+        if feed:
+            feed.publish(chat_id, body)
 
     DRAFTS.running = asyncio.create_task(
         deliver(send, chats, Msg(text, NEWS), call.from_user.id, sessionmaker), name="broadcast")

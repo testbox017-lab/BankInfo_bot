@@ -13,6 +13,7 @@ from .app import build_dispatcher
 from .config import load_config
 from .db.engine import make_engine, make_sessionmaker
 from .db.migrate import migrate
+from .feed import Feed
 from .handlers import app as app_handler
 from .handlers.status import read_run
 from .history import seed_provider
@@ -94,17 +95,19 @@ async def main() -> None:
     pusher = push.load(config.fcm_key_file, sessionmaker, lambda uid: config.app.allowed(access, uid)) \
         if config.app.enabled else None
 
+    feed = Feed(sessionmaker, lambda uid: config.app.allowed(access, uid), pusher) if config.app.enabled else None
+
     async def send(chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
         await bot.send_message(chat_id, text, reply_markup=reply_markup)
-        if pusher:
-            pusher.publish(chat_id, text)
+        if feed:
+            feed.publish(chat_id, text)
 
     notifier = AdminNotifier(access.admins, send)
     health = Health(hc_url=os.getenv("HC_URL", "").strip())
     dp = build_dispatcher(provider, sessionmaker, access, notifier, health, config.rate_limit_per_min,
                           config.notify_new_users, config.app)
 
-    dp["pusher"] = pusher
+    dp["feed"] = feed
 
     await set_commands(bot, access.admins)
     try:
@@ -142,6 +145,8 @@ async def main() -> None:
             task.cancel()
         if api_runner:
             await api_runner.cleanup()
+        if feed:
+            await feed.close()
         if pusher:
             await pusher.close()
         await provider.close()
