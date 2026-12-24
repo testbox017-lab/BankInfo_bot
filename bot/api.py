@@ -1,4 +1,4 @@
-"""HTTP API для Android-приложения: курсы (чтение) и настройки уведомлений пользователя.
+"""HTTP API для приложений (Android и Windows): курсы (чтение) и настройки уведомлений пользователя.
 
 Работает в процессе бота и включается, только когда в .env заданы API_PORT и API_FUNNEL_URL. Порт открыт
 лишь на 127.0.0.1 сервера (docker-compose.api.yml), в интернет его публикует Tailscale Funnel (README).
@@ -28,6 +28,7 @@ from .charts import has_enough_points
 from .comparison import collect
 from .constants import KYIV
 from .db import app_repo, repo
+from .db.models import AppMessage
 from .formatting import CRYPTO_TTL, CURRENCY_NAMES, FLAGS, STALE_AFTER, best_of, stale_after
 from .history import ChartData, Series
 from .i18n import LANGS, _, get_lang, normalize, use_lang
@@ -39,7 +40,7 @@ from .services.sources import BANKS, Source, bank_sources, bank_title, kind_sour
 
 log = logging.getLogger(__name__)
 
-API_VERSION = 3  # 2: настройки и уведомления, 3: push
+API_VERSION = 4  # 2: настройки и уведомления, 3: push, 4: лента для ПК
 SEEN_EVERY = timedelta(minutes=1)  # last_seen телефона пишем не чаще
 RATE_LIMIT, RATE_WINDOW = 120, 60.0  # запросов с одного IP
 FAIL_LIMIT, FAIL_WINDOW = 20, 600.0  # неверных токенов с одного IP
@@ -47,6 +48,7 @@ LINK_REPEAT = 60.0  # повтор обмена с того же IP отдаёт
 TRACK_MAX = 5000  # сколько IP помнить: защита памяти
 PROBE_EVERY = 5.0  # секунд между проверками push с одного телефона
 PROBE_DELAY_MAX = 60  # отложенная проверка: успеть заблокировать телефон
+EVENTS_PAGE = 50  # сообщений ленты за один запрос
 MAX_POINTS = 400  # точек в одной линии графика
 
 
@@ -547,6 +549,29 @@ async def h_push_test(request: web.Request) -> web.Response:
     return web.json_response({"ok": True}) if result == OK else _err(502, "push_failed")
 
 
+# --- Лента для приложения на ПК ---
+
+def _event(m: AppMessage) -> dict:
+    return {"id": m.id, "ts": int(m.sent_at.replace(tzinfo=timezone.utc).timestamp()), "cat": m.kind, "head": m.title,
+            "text": m.body, "key": m.key, "silent": m.silent, "open": f"{m.src};{m.ccy}" if m.src else ""}
+
+
+async def h_events(request: web.Request) -> web.Response:
+    """Push у Windows нет: приложение на ПК само спрашивает новые сообщения раз в 30 с. Отдаёт те, что новее after,
+    старые первыми; без after только номер последнего. after больше последнего (ленту завели заново): reset."""
+    user_id, text = request["device"].user_id, request.query.get("after")
+    if text is not None and not (text.isascii() and text.isdigit() and len(text) <= 9):
+        raise BadRequest("bad_after")
+    async with request.app[DEPS].sessionmaker() as s:
+        last = await app_repo.last_message(s, user_id)
+        if text is None or int(text) > last:
+            return web.json_response({"events": [], "last": last, "more": False, "reset": text is not None})
+        rows = await app_repo.messages_after(s, user_id, int(text), EVENTS_PAGE + 1)
+    page = rows[:EVENTS_PAGE]
+    return web.json_response({"events": [_event(m) for m in page], "last": max([last, *(m.id for m in page)]),
+                              "more": len(rows) > EVENTS_PAGE, "reset": False})
+
+
 def make_app(deps: Deps) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=16 * 1024)
     app[DEPS] = deps
@@ -560,6 +585,7 @@ def make_app(deps: Deps) -> web.Application:
         web.get("/api/v1/alerts/value", h_alert_value), web.post("/api/v1/alerts", h_alert_add),
         web.post("/api/v1/alerts/delete", h_alert_delete),
         web.post("/api/v1/fcm", h_fcm), web.post("/api/v1/push/test", h_push_test),
+        web.get("/api/v1/events", h_events),
     ])
     return app
 

@@ -158,9 +158,10 @@ bot/
 ├── formatting.py    # оформление сообщений
 ├── charts.py        # рисование графиков (matplotlib)
 ├── history.py       # история курсов для графиков
-├── api.py           # HTTP API для Android-приложения
+├── api.py           # HTTP API для приложений (телефон и ПК)
 ├── app_link.py      # подключение телефонов: токены, QR-код
 ├── push.py          # push в приложение через Firebase
+├── feed.py          # сообщения бота для приложений: push и лента для ПК
 ├── converter.py     # расчёт конвертации
 ├── notifications.py # ежедневная сводка и уведомления о скачках
 ├── middlewares.py   # белый список пользователей
@@ -229,7 +230,7 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
    API_FUNNEL_URL=https://<сервер>.<tailnet>.ts.net/bank
    COMPOSE_FILE=docker-compose.yml:docker-compose.api.yml
    ```
-3. `docker compose up -d`, затем `curl http://127.0.0.1:8085/api/v1/health` должен ответить `{"ok": true, "api": 3}`.
+3. `docker compose up -d`, затем `curl http://127.0.0.1:8085/api/v1/health` должен ответить `{"ok": true, "api": 4}`.
 4. Опубликовать только API, на своём пути: `tailscale funnel --bg --https=443 --set-path=/bank/api/v1 http://127.0.0.1:8085/api/v1`.
 
 Подключить телефон: `/app add` в личном чате с ботом. Код одноразовый, действует 10 минут; в базе лежит только хеш токена. `/app list` показывает телефоны, `/app revoke имя` отключает.
@@ -246,9 +247,14 @@ TEST_DATABASE_URL=postgresql+asyncpg://bankinfo:bankinfo@localhost:5432/bankinfo
 | `GET settings`, `POST settings` | Сводка, тихие часы и уведомления; изменить можно `daily_time`, `weekdays`, `digest_sources`, `digest_ccys`, `quiet` |
 | `GET alerts/value?kind=cash&ccy=USD&side=sale` | Текущее значение для нового уведомления |
 | `POST alerts`, `POST alerts/delete` | Добавить (`kind`, `ccy`, `side`, `threshold`: `42.5` или `1.5%`) и удалить (`id`) уведомление |
+| `GET events?after=15` | Сообщения бота новее номера (до 50; хранятся последние 300 на пользователя); без `after` только последний номер |
 | `GET chart?source=cash&ccy=USD&days=30` | Точки графика; `source=all_cash` и `all_card` для всех банков |
 
 Все запросы, кроме `health`, идут с заголовком `Authorization: Bearer <токен>`; `lang=ru` или `lang=uk` меняет язык названий.
+
+## 🖥 Приложение для Windows
+
+Те же курсы, сравнение, графики, сигналы и сводка на ПК, с уведомлениями Windows, пока приложение в трее. **Установить:** [BankInfo-Setup.exe](https://github.com/testbox017-lab/BankInfo_bot/releases/download/win-latest/BankInfo-Setup.exe), затем отправить боту `/app add ПК` и вставить в приложение ссылку из-под QR-кода. Нужен включённый API (ниже). Подробности и сборка: [windows/README.md](windows/README.md).
 
 ## 🧬 Миграции базы
 
