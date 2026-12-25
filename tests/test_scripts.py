@@ -128,3 +128,55 @@ def test_restore_check_failures(repo, case):
     res = run(root, "restore-check.sh", {**env, **extra})
     assert res.returncode == 1
     assert "НЕ УДАЛАСЬ" in (root / "run" / "restore-status").read_text()
+
+
+def test_backup_survives_telegram_failure(repo):
+    """Бэкап сделан, а Telegram не принял файл: это не «бэкап не удался»."""
+    root, env, backups, logs = repo
+    _bin(logs / "bin", "curl", "#!/usr/bin/env bash\necho \"$@\" >> \"$LOG_DIR/curl\"\n[[ \"$*\" != *sendDocument* ]]\n")
+    (root / ".env").write_text(f"BACKUP_DIR={backups}\nBACKUP_TELEGRAM=daily\nBOT_TOKEN=t\nADMIN_IDS=1\n"
+                               "HC_BACKUP_URL=https://hc.example/x\n")
+    res = run(root, "backup.sh", env)
+    status = (root / "run" / "backup-status").read_text()
+    assert res.returncode == 0 and "OK" in status and "копия в Telegram НЕ УШЛА" in status
+    assert "https://hc.example/x/fail" not in (logs / "curl").read_text()
+
+
+DEPLOY_DOCKER = """#!/usr/bin/env bash
+case "$*" in
+  *State.Health*) echo "${HEALTH:-healthy}" ;;
+  *"ps -q"*) echo cid ;;
+  *inspect*) echo same-image ;;
+esac
+"""
+
+
+def test_deploy_version_follows_running_image(repo):
+    """run/version показывает работающую версию: после неудачного деплоя и после rollback это прежняя."""
+    root, env, _backups, logs = repo
+    _bin(logs / "bin", "docker", DEPLOY_DOCKER)
+    shutil.copy(ROOT / "scripts" / "deploy.sh", root / "scripts" / "deploy.sh")
+    _bin(root / "scripts", "server-setup.sh", "#!/usr/bin/env bash\n")
+    origin = logs / "origin.git"
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args], cwd=root,
+                       check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("init", "-q", "--bare", str(origin))
+    git("remote", "add", "origin", str(origin))
+
+    def release(name, **extra):
+        git("commit", "-q", "--allow-empty", "-m", name)
+        git("push", "-q", "origin", "main")
+        return run(root, "deploy.sh", {**env, **extra})
+
+    version = root / "run" / "version"
+    assert release("первая").returncode == 0 and "первая" in version.read_text()
+    assert release("вторая").returncode == 0 and "вторая" in version.read_text()
+    assert "первая" in (root / "run" / "version.previous").read_text()
+    assert release("сломанная", HEALTH="unhealthy").returncode == 1 and "вторая" in version.read_text()
+    res = subprocess.run(["bash", str(root / "scripts" / "deploy.sh"), "rollback"], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "вторая" in version.read_text() and "(откат)" in version.read_text()

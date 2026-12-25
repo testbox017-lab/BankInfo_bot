@@ -44,7 +44,6 @@ deploy() {
   sha="$(git rev-parse HEAD)"
   echo "==> Текущая версия: $(git log -1 --format='%h %s')"
   mkdir -p run
-  git log -1 --format='%h от %cd: %s' --date=format:'%d.%m.%Y %H:%M' > run/version
 
   echo "==> Донастройка сервера (swap, права .env, cron бэкапа)"
   ./scripts/server-setup.sh || echo "!! server-setup не удался, продолжаю деплой"
@@ -55,6 +54,7 @@ deploy() {
   else
     if docker image inspect "$IMAGE" >/dev/null 2>&1; then
       docker tag "$IMAGE" "$PREVIOUS"
+      cp run/version run/version.previous 2>/dev/null || true
     fi
     echo "==> Скачиваю готовый образ $REGISTRY:${sha:0:7}"
     if docker pull -q "$REGISTRY:$sha" >/dev/null 2>&1; then
@@ -87,6 +87,7 @@ deploy() {
     exit 1
   fi
   echo "$sha" > run/image-sha
+  save_version
   docker compose ps
 
   echo "==> Удаляю старые образы"
@@ -108,7 +109,17 @@ rollback() {
   start
   wait_healthy
   rm -f run/image-sha
+  if [ -f run/version.previous ]; then
+    echo "$(cat run/version.previous) (откат)" > run/version
+  fi
   echo "==> Готово. Код в ~/BankInfo_bot остался новым; следующий деплой снова поставит свежую версию."
+}
+
+# Версия для /status. Пишем, только когда новый образ поднялся: иначе после автоматического отката
+# /status показывал бы версию, которая не работает. run/version.previous (для rollback) меняется
+# вместе с образом bankinfo-bot:previous
+save_version() {
+  git log -1 --format='%h от %cd: %s' --date=format:'%d.%m.%Y %H:%M' > run/version
 }
 
 # Копия базы перед деплоем с новыми миграциями; лежит рядом с ежедневными бэкапами

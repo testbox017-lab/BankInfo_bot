@@ -65,13 +65,18 @@ main() {
     elif [ "$size" -gt $((45 * 1024 * 1024)) ]; then
       echo "!! Бэкап больше 45 МБ, Telegram такой не примет, отправку пропускаю"
     else
-      curl -fsS -m 120 --retry 3 -o /dev/null \
+      # Сам бэкап уже готов: сбой Telegram не делает его неудачным, только отмечаем это в статусе
+      if curl -fsS -m 120 --retry 3 -o /dev/null \
         --form-string "chat_id=$admin" \
         --form-string "caption=🗄 Бэкап базы BankInfo_bot, $stamp. Восстановление: см. README, раздел «Бэкапы»." \
         --form-string "disable_notification=true" \
         -F "document=@$file" \
-        "https://api.telegram.org/bot$token/sendDocument"
-      echo "==> Копия отправлена админу $admin в Telegram"
+        "https://api.telegram.org/bot$token/sendDocument"; then
+        echo "==> Копия отправлена админу $admin в Telegram"
+      else
+        echo "!! Копия в Telegram не ушла"
+        echo "$(cat run/backup-status), копия в Telegram НЕ УШЛА" > run/backup-status
+      fi
     fi
   fi
 
