@@ -360,7 +360,8 @@ async def cmd_user(message: Message, command: CommandObject, session: AsyncSessi
 
 def _target_id(command: CommandObject) -> int | None:
     arg = (command.args or "").strip()
-    return int(arg) if arg.isdigit() else None
+    # Длина: ID длиннее не бывает, а в BIGINT он бы не поместился; isascii: «²» тоже isdigit()
+    return int(arg) if arg.isascii() and arg.isdigit() and len(arg) <= 15 else None
 
 
 async def cmd_ban(message: Message, command: CommandObject, session: AsyncSession, access: AccessControl) -> None:

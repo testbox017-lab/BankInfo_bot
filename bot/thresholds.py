@@ -15,6 +15,8 @@ def parse_threshold(text: str) -> tuple[str, Decimal] | None:
     if not TARGET_RE.match(raw):
         return None
     value = Decimal(raw)
+    if pct:  # в базе сотые доли: «0.001%» стало бы нулём, и сообщение приходило бы на каждой проверке
+        value = value.quantize(Decimal("0.01"))
     if value <= 0 or (pct and value > MAX_PCT):
         return None
-    return ("pct", value.quantize(Decimal("0.01"))) if pct else ("level", value)
+    return ("pct" if pct else "level", value)

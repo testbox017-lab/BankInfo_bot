@@ -72,7 +72,8 @@ def alert_triggered(alert: Alert, current: Decimal) -> bool:
         return alert.target is not None and current >= alert.target
     if alert.mode == "below":
         return alert.target is not None and current <= alert.target
-    return alert.threshold_pct is not None and abs(change_pct(alert.baseline, current)) >= alert.threshold_pct
+    # Нулевой порог (раньше его можно было сохранить как «0.001%») срабатывал бы и без изменения курса
+    return bool(alert.threshold_pct and abs(change_pct(alert.baseline, current)) >= alert.threshold_pct)
 
 
 def side_word(source: Source, side: str) -> str:
@@ -322,8 +323,9 @@ async def check_alerts(
                 continue
             if hit is not None:
                 value, text, kb = hit
-            elif one_shot and alert.night_at is not None:
-                # Ночью порог был пройден, а сейчас уже нет: всё равно сообщаем, уведомление было разовым
+            elif one_shot and alert.night_at is not None and _value(alert, current, best, assets) is not None:
+                # Ночью порог был пройден, а сейчас уже нет: всё равно сообщаем, уведомление было разовым.
+                # Если курса сейчас нет (источник не ответил), судить рано: ждём следующей проверки
                 value = alert.baseline
                 with use_lang(alert.user.lang):
                     text, kb = night_text(alert, now), _message_menu(alert)
@@ -365,6 +367,24 @@ def _message_menu(alert: Alert) -> InlineKeyboardMarkup:
     return alert_message_menu(kind, None if one_shot else alert.id)
 
 
+def _value(
+    alert: Alert,
+    current: dict[str, dict[str, CurrencyRate]],
+    best: dict[str, dict[tuple[str, str], best_alerts.Best]],
+    assets: dict[str, dict[str, Decimal]],
+) -> Decimal | None:
+    """Значение, за которым следит уведомление; None, если курса сейчас нет."""
+    if asset_alerts.is_asset(alert.kind):
+        return assets.get(alert.kind, {}).get(alert.ccy)
+    if best_alerts.is_best(alert.kind):
+        found = best.get(alert.kind, {}).get((alert.ccy, alert.side))
+        return found.value if found else None
+    rate = current.get(alert.kind, {}).get(alert.ccy)
+    if rate is None:
+        return None
+    return rate.buy if alert.side == "buy" else rate.sale
+
+
 def _evaluate(
     alert: Alert,
     current: dict[str, dict[str, CurrencyRate]],
@@ -372,26 +392,17 @@ def _evaluate(
     assets: dict[str, dict[str, Decimal]],
 ) -> tuple[Decimal, str, InlineKeyboardMarkup] | None:
     """(значение, текст, кнопки), если уведомление сработало сейчас; None, если нет или курса нет."""
-    if asset_alerts.is_asset(alert.kind):
-        price = assets.get(alert.kind, {}).get(alert.ccy)
-        if price is None or not alert_triggered(alert, price):
-            return None
-        with use_lang(alert.user.lang):
-            return price, asset_alert_text(alert, price), _message_menu(alert)
-    if best_alerts.is_best(alert.kind):
-        found = best.get(alert.kind, {}).get((alert.ccy, alert.side))
-        if found is None or not alert_triggered(alert, found.value):
-            return None
-        with use_lang(alert.user.lang):
-            return found.value, best_alert_text(alert, found), _message_menu(alert)
-    rate = current.get(alert.kind, {}).get(alert.ccy)
-    if rate is None:
-        return None
-    value = rate.buy if alert.side == "buy" else rate.sale
-    if not alert_triggered(alert, value):
+    value = _value(alert, current, best, assets)
+    if value is None or not alert_triggered(alert, value):
         return None
     with use_lang(alert.user.lang):
-        return value, alert_text(alert, value), _message_menu(alert)
+        if asset_alerts.is_asset(alert.kind):
+            text = asset_alert_text(alert, value)
+        elif best_alerts.is_best(alert.kind):
+            text = best_alert_text(alert, best[alert.kind][(alert.ccy, alert.side)])
+        else:
+            text = alert_text(alert, value)
+        return value, text, _message_menu(alert)
 
 
 def night_text(alert: Alert, now: datetime) -> str:

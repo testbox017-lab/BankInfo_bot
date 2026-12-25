@@ -65,7 +65,7 @@ class HistoryRecorder:
     async def record(self, sessionmaker: async_sessionmaker, provider: DataProvider, now: datetime) -> int:
         if not self._loaded:
             await self._load(sessionmaker)
-        rows = []
+        rows: list[RateSnapshot] = []
         for source in RECORDED:
             try:
                 rates = await provider.rates(source)
@@ -76,11 +76,12 @@ class HistoryRecorder:
                 key = (source.value, r.ccy)
                 if self._last.get(key) == (r.buy, r.sale):
                     continue
-                self._last[key] = (r.buy, r.sale)
                 rows.append(RateSnapshot(source=source.value, ccy=r.ccy, ts=now, buy=r.buy, sale=r.sale))
         if rows:
             async with sessionmaker() as s:
                 await repo.add_snapshots(s, rows)
+            # Только после записи: если база не ответила, изменение попадёт в историю на следующем тике
+            self._last.update({(r.source, r.ccy): (r.buy, r.sale) for r in rows})
         return len(rows)
 
 

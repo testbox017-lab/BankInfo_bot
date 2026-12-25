@@ -170,13 +170,22 @@ async def upsert_alert(
     side: str = "sale", mode: str = "pct", target: Decimal | None = None,
 ) -> Alert:
     """Одно уведомление каждого вида (±%, выше, ниже) на валюту и курс: новое заменяет старое."""
-    alert = await s.scalar(
-        select(Alert).where(Alert.user_id == user_id, Alert.kind == kind, Alert.ccy == ccy,
-                            Alert.side == side, Alert.mode == mode)
-    )
+    query = select(Alert).where(Alert.user_id == user_id, Alert.kind == kind, Alert.ccy == ccy,
+                                Alert.side == side, Alert.mode == mode)
+    alert = await s.scalar(query)
     if alert is None:
-        alert = Alert(user_id=user_id, kind=kind, ccy=ccy, side=side, mode=mode)
+        alert = Alert(user_id=user_id, kind=kind, ccy=ccy, side=side, mode=mode, threshold_pct=threshold_pct,
+                      target=target, baseline=baseline)
         s.add(alert)
+        try:
+            await s.commit()
+            return alert
+        except IntegrityError:
+            # Кнопку порога нажали дважды подряд: такое же уведомление только что создало соседнее нажатие
+            await s.rollback()
+            alert = await s.scalar(query)
+            if alert is None:
+                raise
     alert.threshold_pct = threshold_pct
     alert.target = target
     alert.baseline = baseline
