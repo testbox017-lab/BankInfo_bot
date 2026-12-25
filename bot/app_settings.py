@@ -162,6 +162,13 @@ def threshold(t: Target, text: object) -> tuple[str, Decimal]:
 
 async def add_alert(s: AsyncSession, user_id: int, t: Target, parsed: tuple[str, Decimal], value: Decimal) -> None:
     """value: курс сейчас. Направление порога («≥» или «≤») получается из сравнения с ним."""
+    try:
+        await _add_alert(s, user_id, t, parsed, value)
+    except repo.TooManyAlerts:
+        raise Invalid("too_many_alerts") from None
+
+
+async def _add_alert(s: AsyncSession, user_id: int, t: Target, parsed: tuple[str, Decimal], value: Decimal) -> None:
     kind, number = parsed
     if kind == "pct":
         await repo.upsert_alert(s, user_id, t.kind, t.ccy, number, value, side=t.side)

@@ -4,6 +4,8 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, inspect
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -27,6 +29,13 @@ def _upgrade(connection: Connection, revision: str) -> None:
     if "users" in tables and "alembic_version" not in tables:
         log.info("База создана до миграций, помечаю ревизией %s", BASELINE)
         command.stamp(cfg, BASELINE)
+    current = MigrationContext.configure(connection).get_current_revision()
+    known = {r.revision for r in ScriptDirectory.from_config(cfg).walk_revisions()}
+    if current is not None and current not in known:
+        # После отката: схему успела обновить более новая версия бота. Миграции только добавляют (README),
+        # поэтому эта версия работает и с новой схемой; без проверки Alembic не дал бы боту запуститься
+        log.warning("База новее этой версии бота (ревизия %s), миграции пропускаю", current)
+        return
     command.upgrade(cfg, revision)
 
 

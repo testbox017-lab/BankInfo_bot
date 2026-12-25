@@ -1,12 +1,14 @@
 import logging
-from datetime import datetime, time
+from collections.abc import Awaitable, Callable
+from datetime import datetime, time, timedelta
 from decimal import Decimal
+from typing import Any
 
-from aiogram import F, Router
+from aiogram import BaseMiddleware, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, TelegramObject
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,7 @@ from ..access import AccessControl
 from ..alert_labels import alert_label as _alert_label
 from ..constants import ERROR_TEXT, KYIV
 from ..db import repo
+from ..db.models import User
 from ..formatting import ccy_name, rate_str
 from ..i18n import _, get_lang, set_lang
 from ..keyboards import (
@@ -50,6 +53,28 @@ from ..thresholds import parse_threshold
 from .common import edit
 
 log = logging.getLogger(__name__)
+
+
+class AlertLimit(BaseMiddleware):
+    """Уведомлений уже repo.MAX_ALERTS: объясняем, что сделать, вместо «ошибка в боте»."""
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        try:
+            return await handler(event, data)
+        except repo.TooManyAlerts:
+            text = _("Уведомлений уже {count}, больше нельзя. Удалите ненужные в списке уведомлений.").format(
+                count=repo.MAX_ALERTS)
+            if isinstance(event, CallbackQuery):
+                await event.answer(text, show_alert=True)
+            elif isinstance(event, Message):
+                await data["state"].clear()  # иначе следующее сообщение снова читалось бы как порог
+                await event.answer(text)
+            return None
 
 
 async def _settings_text(session: AsyncSession, user_id: int) -> str:
@@ -93,6 +118,16 @@ async def cb_open(call: CallbackQuery, session: AsyncSession, access: AccessCont
     await edit(call, await _settings_text(session, call.from_user.id), settings_menu(access.is_admin(call.from_user.id)))
 
 
+def _next_digest(user: User | None, now: datetime) -> str:
+    """«Следующая: завтра в 20:00»: после смены времени видно, придёт ли сводка ещё сегодня."""
+    day = repo.next_daily(user, now) if user else None
+    if user is None or day is None or user.daily_time is None:
+        return ""
+    today = now.date()
+    when = _("сегодня") if day == today else _("завтра") if day == today + timedelta(days=1) else f"{day:%d.%m}"
+    return _("Следующая: {day} в {time}").format(day=when, time=f"{user.daily_time:%H:%M}") + "\n"
+
+
 async def _daily_screen(call: CallbackQuery, session: AsyncSession, prefix: str = "") -> None:
     user = await repo.get_user(session, call.from_user.id)
     sources = digest_prefs.sources_of(user.digest_sources if user else None)
@@ -102,6 +137,7 @@ async def _daily_screen(call: CallbackQuery, session: AsyncSession, prefix: str 
     days = _("по будням") if weekdays else _("каждый день")
     text = (
         prefix + _("<b>Ежедневная сводка</b>: {when}, {days}").format(when=when, days=days) + "\n"
+        + _next_digest(user, datetime.now(KYIV))
         + _("В сводке: {what}").format(what=", ".join(_(digest_prefs.SOURCE_TITLES[k]) for k in sources)) + "\n"
         + _("Валюты: {ccys}").format(ccys=", ".join(ccys)) + "\n\n"
         + _("Время (киевское) выбирается в первых рядах кнопок, ниже можно убрать лишнее из сводки.")
@@ -534,6 +570,8 @@ def _n(v: Decimal) -> str:
 
 def get_router() -> Router:
     router = Router()
+    router.callback_query.middleware(AlertLimit())
+    router.message.middleware(AlertLimit())
     router.callback_query.register(cb_group_redirect, Settings.filter(), in_group)
     router.callback_query.register(cb_group_redirect, BestAlert.filter(), in_group)
     router.callback_query.register(cb_group_redirect, AssetAlert.filter(), in_group)

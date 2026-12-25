@@ -17,6 +17,9 @@ TIMEOUT = aiohttp.ClientTimeout(total=8)
 USER_AGENT = "BankInfoBot/1.0 (+https://github.com/testbox017-lab/BankInfo_bot)"
 RETRY_DELAY = 1.0
 CRYPTO_KEY = "crypto"
+# Насколько курс с сайта банка может отличаться от НБУ. С запасом: в 2022 году наличный курс уходил от
+# официального на четверть. Дальше это уже ошибка страницы (не та колонка, цена за 100 единиц)
+MAX_NBU_GAP = Decimal("0.3")
 
 
 def _retryable(e: BaseException) -> bool:
@@ -54,6 +57,8 @@ class DataProvider:
         self._good: dict[Source, tuple[list[CurrencyRate], float | None]] = {}
         # Последние курсы из истории в БД: показываем их, если сразу после перезапуска источник не отвечает
         self._seed: dict[Source, tuple[list[CurrencyRate], float]] = {}
+        # Какие валюты источника сейчас отброшены проверкой по НБУ: пишем в лог только изменения
+        self._rejected: dict[Source, set[str]] = {}
 
     def seed(self, source: Source, rates: list[CurrencyRate], at: datetime) -> None:
         """Курсы из истории на момент at; заменяются первым же успешным ответом источника."""
@@ -126,11 +131,26 @@ class DataProvider:
                 lambda: with_retry(lambda: sites.fetch_bank(session, source.bank)),
                 ttl=max(self._ttl, sites.MIN_TTL),
             )
-            return page.get(source, [])
+            return await self._plausible(source, page.get(source, []))
         cash = source is Source.PRIVAT_CASH
         return await self._cache.get_or_fetch(
             self._key(source), lambda: with_retry(lambda: privat.fetch_rates(session, cash))
         )
+
+    async def _plausible(self, source: Source, rates: list[CurrencyRate]) -> list[CurrencyRate]:
+        """Убирает курсы с сайта банка, далёкие от НБУ: иначе сбой на странице дал бы ложные уведомления
+        и «лучший курс». Нет курса НБУ (не отвечает или валюты у него нет): сравнить не с чем, оставляем."""
+        try:
+            official = {r.ccy: r.sale for r in nbu.parse_rates(await self._nbu_payload())}
+        except Exception:
+            return rates
+        good = [r for r in rates if r.ccy not in official
+                or abs((r.buy + r.sale) / 2 - official[r.ccy]) <= official[r.ccy] * MAX_NBU_GAP]
+        rejected = {r.ccy for r in rates} - {r.ccy for r in good}
+        if rejected and rejected != self._rejected.get(source):
+            log.warning("%s: курсы %s слишком далеки от НБУ, не использую", source.value, ", ".join(sorted(rejected)))
+        self._rejected[source] = rejected
+        return good
 
     async def nbu_history(self, ccy: str, days: int, today: date) -> list[tuple[date, Decimal]]:
         session = await self._get_session()
