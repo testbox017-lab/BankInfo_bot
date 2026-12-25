@@ -93,6 +93,17 @@ async def set_quiet(s: AsyncSession, user_id: int, start: int | None, end: int |
 DAILY_GRACE = timedelta(hours=3)
 
 
+def next_daily(user: User, now: datetime) -> date | None:
+    """День (по Киеву), когда придёт следующая сводка; None, если она выключена. Правила те же, что в users_due_daily."""
+    if user.daily_time is None:
+        return None
+    today, at = now.date(), datetime.combine(now.date(), user.daily_time, now.tzinfo)
+    sent = user.last_daily_sent is not None and user.last_daily_sent >= today
+    skip_today = sent or now - at > DAILY_GRACE
+    days = [today + timedelta(days=n) for n in range(1 if skip_today else 0, 8)]
+    return next(d for d in days if not (user.digest_weekdays and d.weekday() >= 5))
+
+
 async def users_due_daily(s: AsyncSession, now: datetime) -> list[User]:
     """Кому пора прислать сводку: время наступило, сегодня ещё не слали, опоздание меньше DAILY_GRACE."""
     today, t = now.date(), now.time().replace(tzinfo=None)
@@ -165,6 +176,14 @@ async def list_alerts(s: AsyncSession, user_id: int) -> list[Alert]:
     return list(res)
 
 
+# Уведомлений на человека. Telegram не примет экран со списком, где больше 100 кнопок или 4096 символов
+MAX_ALERTS = 50
+
+
+class TooManyAlerts(Exception):
+    """У пользователя уже MAX_ALERTS уведомлений. Заменить порог у существующего можно и тогда."""
+
+
 async def upsert_alert(
     s: AsyncSession, user_id: int, kind: str, ccy: str, threshold_pct: Decimal | None, baseline: Decimal,
     side: str = "sale", mode: str = "pct", target: Decimal | None = None,
@@ -174,6 +193,8 @@ async def upsert_alert(
                                 Alert.side == side, Alert.mode == mode)
     alert = await s.scalar(query)
     if alert is None:
+        if (await s.scalar(select(func.count()).select_from(Alert).where(Alert.user_id == user_id)) or 0) >= MAX_ALERTS:
+            raise TooManyAlerts
         alert = Alert(user_id=user_id, kind=kind, ccy=ccy, side=side, mode=mode, threshold_pct=threshold_pct,
                       target=target, baseline=baseline)
         s.add(alert)
