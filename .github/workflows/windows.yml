@@ -274,7 +274,7 @@ jobs:
           "На диске: {0:N1} МБ" -f ((Get-ChildItem $dir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
           $u = Start-Process "$dir\Update.exe" -ArgumentList 'uninstall', '--silent' -PassThru
           if (-not $u.WaitForExit(60000)) { throw 'Удаление не закончилось' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-shots
@@ -301,7 +301,7 @@ jobs:
           cp "out/$APP_EXE-Setup-$VERSION.exe" out/*.nupkg out/releases.win.json dist/
           cp notes.md "dist/$APP_EXE-Setup-$VERSION.txt"
           cd dist && sha256sum "$APP_EXE-Setup-$VERSION.exe" > "$APP_EXE-Setup-$VERSION.exe.sha256" && cat ./*.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist

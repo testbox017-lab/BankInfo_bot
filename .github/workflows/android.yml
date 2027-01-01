@@ -42,7 +42,7 @@ jobs:
         run: bash .github/scripts/fcm-args.sh
       - name: Debug-APK, lint, тесты
         run: gradle -p android assembleDebug lintDebug testDebugUnitTest $FCM_ARGS --stacktrace
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: bankinfo-debug
           path: android/app/build/outputs/apk/debug/*.apk
